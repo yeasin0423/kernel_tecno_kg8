@@ -109,7 +109,7 @@ int g_FG_PSEUDO1[MAX_TABLE][TOTAL_BATTERY_NUMBER] = {
 	{ 13, 14, 15, 16} /*T9*/
 };
 
-#ifdef OPLUS_FEATURE_CHG_BASIC
+/* KG8 port: used unconditionally by mtk_battery_core.c */
 int g_FG_PSEUDO100[MAX_TABLE][TOTAL_BATTERY_NUMBER] = {
 	/*bat1,   bat2,   bat3,    bat4*/
 	{ 97, 97, 97, 97},/*T0*/
@@ -123,7 +123,6 @@ int g_FG_PSEUDO100[MAX_TABLE][TOTAL_BATTERY_NUMBER] = {
 	{ 97, 97, 97, 97},/*T8*/
 	{ 97, 97, 97, 97} /*T9*/
 };
-#endif /*OPLUS_FEATURE_CHG_BASIC*/
 
 /* shutdown_hl_zcv */
 int g_SHUTDOWN_HL_ZCV[MAX_TABLE][TOTAL_BATTERY_NUMBER] = {

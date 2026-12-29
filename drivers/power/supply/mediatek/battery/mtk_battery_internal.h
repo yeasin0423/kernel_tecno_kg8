@@ -26,9 +26,11 @@
 #include <mtk_gauge_time_service.h>
 #include <mtk_gauge_class.h>
 
+/* KG8 port: Oplus charger stack disabled
 #ifndef OPLUS_FEATURE_CHG_BASIC
 #define OPLUS_FEATURE_CHG_BASIC
 #endif
+*/
 
 
 /* ============================================================ */

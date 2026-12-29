@@ -136,7 +136,8 @@ obj-$(CONFIG_TORTURE_TEST) += torture.o
 obj-$(CONFIG_HAS_IOMEM) += memremap.o
 
 #ifdef OPLUS_FEATURE_SCHED_ASSIST
-obj-y += sched_assist/
+# KG8 port: Oplus sched_assist is not used on this Transsion device
+#obj-y += sched_assist/
 #endif /* OPLUS_FEATURE_SCHED_ASSIST */
 
 $(obj)/configs.o: $(obj)/config_data.h

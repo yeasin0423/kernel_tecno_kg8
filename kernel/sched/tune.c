@@ -690,7 +690,7 @@ int schedtune_task_boost(struct task_struct *p)
 
 	return task_boost;
 }
-#ifdef CONFIG_MTK_SCHED_BOOST
+#if defined(CONFIG_MTK_SCHED_BOOST) && defined(OPLUS_FEATURE_SCHED_ASSIST)
 #include "eas_plus.h"
 #include <../../drivers/misc/mediatek/sched/sched_ctl.h>
 /* For multi-scheduling boost support */

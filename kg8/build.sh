@@ -23,20 +23,30 @@ fi
 
 export ARCH=arm64
 export SUBARCH=arm64
-export CC=clang
 export CLANG_TRIPLE=aarch64-linux-gnu-
 export CROSS_COMPILE=aarch64-linux-gnu-
-export LD=ld.lld
-export AR=llvm-ar
-export NM=llvm-nm
-export OBJCOPY=llvm-objcopy
-export OBJDUMP=llvm-objdump
-export STRIP=llvm-strip
-export READELF=llvm-readelf
-export HOSTCC=gcc
-export HOSTCXX=g++
 export KCFLAGS="${KCFLAGS:--w}"
 export CONFIG_SECTION_MISMATCH_WARN_ONLY=y
+
+# 4.14 kbuild assigns CC/LD/... inside the Makefile, so exporting them is not
+# enough: they must be passed on the make command line, otherwise kbuild falls
+# back to $(CROSS_COMPILE)gcc.
+MAKEVARS=(
+  ARCH=arm64
+  SUBARCH=arm64
+  CC=clang
+  CLANG_TRIPLE=aarch64-linux-gnu-
+  CROSS_COMPILE=aarch64-linux-gnu-
+  LD=ld.lld
+  AR=llvm-ar
+  NM=llvm-nm
+  OBJCOPY=llvm-objcopy
+  OBJDUMP=llvm-objdump
+  STRIP=llvm-strip
+  READELF=llvm-readelf
+  HOSTCC=gcc
+  HOSTCXX=g++
+)
 
 echo "== clang    : $(clang --version | head -1)"
 echo "== source   : $ROOT"
@@ -46,17 +56,17 @@ echo "== defconfig: $DEFCONFIG"
 mkdir -p "$OUT"
 
 # 1. Configure
-make -C "$ROOT" O="$OUT" "$DEFCONFIG"
+make -C "$ROOT" O="$OUT" "${MAKEVARS[@]}" "$DEFCONFIG"
 
 # 2. Drop debug info unless explicitly requested (saves ~60% build time)
 if [ "${DEBUG:-0}" != "1" ]; then
   "$ROOT/scripts/config" --file "$OUT/.config" --disable DEBUG_INFO
-  make -C "$ROOT" O="$OUT" olddefconfig
+  make -C "$ROOT" O="$OUT" "${MAKEVARS[@]}" olddefconfig
 fi
 
 # 3. Build
 echo "== building $TARGET with -j$JOBS"
-make -C "$ROOT" O="$OUT" -j"$JOBS" "$TARGET"
+make -C "$ROOT" O="$OUT" "${MAKEVARS[@]}" -j"$JOBS" "$TARGET"
 
 ls -l "$OUT/arch/arm64/boot/$TARGET"
 echo "== done"

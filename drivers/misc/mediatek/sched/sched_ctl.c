@@ -616,7 +616,7 @@ void __init init_efuse_info(void)
 	efuse_aware_big_thermal = (get_devinfo_with_index(7) & 0xFF) == 0x30;
 }
 #endif
-#ifdef CONFIG_MTK_SCHED_BOOST
+#if defined(CONFIG_MTK_SCHED_BOOST) && defined(OPLUS_FEATURE_SCHED_ASSIST)
 extern oplus_task_sched_boost(struct task_struct *p, int *task_prefer);
 #endif
 int select_task_prefer_cpu(struct task_struct *p, int new_cpu)
@@ -639,7 +639,7 @@ int select_task_prefer_cpu(struct task_struct *p, int new_cpu)
 		p->cpu_prefer = SCHED_PREFER_NONE;
 	}
 #endif /* OPLUS_FEATURE_SCHED_ASSIST */
-#ifdef CONFIG_MTK_SCHED_BOOST //OPLUS_FEATURE_SCHED_ASSIST
+#if defined(CONFIG_MTK_SCHED_BOOST) && defined(OPLUS_FEATURE_SCHED_ASSIST)
 	oplus_task_sched_boost(p, &task_prefer);
 #endif
 	if (!hinted_cpu_prefer(task_prefer))

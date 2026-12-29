@@ -1412,6 +1412,10 @@ static inline int free_debug_processing(
 static inline void setup_object_debug(struct kmem_cache *s,
 			struct page *page, void *object) {}
 
+/* KG8 port: called unconditionally from __slab_alloc() */
+static inline void setup_page_debug(struct kmem_cache *s,
+			void *addr, int order) {}
+
 static inline int alloc_debug_processing(struct kmem_cache *s,
 	struct page *page, void *object, unsigned long addr) { return 0; }
 

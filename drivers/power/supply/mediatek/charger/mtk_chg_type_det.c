@@ -137,8 +137,8 @@ struct chg_type_info {
 	struct work_struct chg_in_work;
 	bool ignore_usb;
 	bool plugin;
-#ifdef OPLUS_FEATURE_CHG_BASIC
 	bool bypass_chgdet;
+#ifdef OPLUS_FEATURE_CHG_BASIC
 	unsigned int chgdet_mdelay;
 #endif
 };

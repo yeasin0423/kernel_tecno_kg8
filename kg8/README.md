@@ -46,6 +46,61 @@ Symbols that only exist in Transsion's tree (`CONFIG_TRAN_*`,
 `TRAN_FP_*`, `MTK_FLASHLIGHT_*`, `F2FS_TRAN_GC`, ...) are dropped by
 `olddefconfig` — their code has to be ported before they can be enabled.
 
+## Tree patches (Oplus code disabled for KG8)
+
+This tree comes from the Realme C25 (ColorOS) OSS release, so a few MTK core
+files contain unconditional calls into Oplus-only drivers. Those drivers are
+not built for KG8, so the call sites were made neutral:
+
+| File | Change |
+|---|---|
+| `drivers/misc/kg8_compat.c` (new) | Stub implementations of the Oplus functions the MTK core still calls: `is_project()`, `get_project()`, `phx_is_system_boot_completed()`, `register_device_proc()`, `test_task_ux()`, `oplus_chg_*()`, `prj_*()`, ... |
+| `drivers/misc/Makefile` | Builds `kg8_compat.o` |
+| `kernel/Makefile` | `sched_assist/` not built |
+| `drivers/misc/mediatek/sensors-1.0/Makefile` | `oplus_sensor_devinfo/` and `oplus_virtual_sensor/` not built |
+| `mm/Makefile` | `process_mm_reclaim.o` not built |
+| `kernel/sched/tune.c`, `drivers/misc/mediatek/sched/sched_ctl.c` | `CONFIG_MTK_SCHED_BOOST` hooks now also require `OPLUS_FEATURE_SCHED_ASSIST` |
+| `drivers/power/supply/mediatek/battery/mtk_battery_internal.h` | no longer force-defines `OPLUS_FEATURE_CHG_BASIC` |
+| `drivers/power/supply/mediatek/battery/mtk_battery_core.c` | `fg_read_dts_val()` exported unconditionally (thermal code calls it) |
+| `drivers/misc/mediatek/include/.../mtk_battery_table.h` | `g_FG_PSEUDO100` defined unconditionally |
+| `drivers/power/supply/mediatek/charger/mtk_chg_type_det.c` | `bypass_chgdet` moved out of the Oplus `#ifdef` |
+| `mm/slub.c` | `setup_page_debug()` stub added for the `!CONFIG_SLUB_DEBUG` path |
+| `fs/f2fs/super.c` | accepts `tran_gc` as a no-op mount option (KG8's stock `fstab.mt6768` mounts `/data` with `...,tran_gc`) |
+
+## Build
+
+```bash
+# local
+CLANG_DIR=/opt/clang-r383902 bash kg8/build.sh          # -> out/arch/arm64/boot/Image.gz
+python3 kg8/repack_boot.py --stock kg8/prebuilt/boot.img \
+    --kernel out/arch/arm64/boot/Image.gz --out out/boot-kg8.img
+```
+
+`kg8/build.sh` passes `CC=clang LD=ld.lld ...` on the make command line
+(4.14 kbuild overrides exported `CC` with `$(CROSS_COMPILE)gcc` otherwise) and
+uses Android clang r383902, the compiler the stock kernel was built with.
+
+GitHub Actions (`.github/workflows/build.yml`) runs the same steps on push to
+`main` or on manual dispatch, downloads clang r383902 (cached), and uploads
+`boot-kg8.img`, `Image.gz`, `.config`, `System.map` and `SHA256SUMS` as the
+`kg8-kernel-<run>` artifact.
+
+**Note:** build from a clean git tree. `scripts/setlocalversion` appends `+`
+to `CONFIG_LOCALVERSION` when the tree is dirty, which changes the kernel
+release string from the stock `4.14.186-g911263112f80-dirty`.
+
+## Flashing
+
+Boot the phone into fastboot (Power + Volume Down with the patched `lk`) and:
+
+```bash
+fastboot flash boot out/boot-kg8.img
+fastboot reboot
+```
+
+Keep the stock `boot.img` around; restore with
+`fastboot flash boot kg8/prebuilt/boot.img` if the kernel does not boot.
+
 ## Vendor modules
 
 `/vendor/lib/modules` contains prebuilt modules: `wlan_drv_gen4m.ko`,

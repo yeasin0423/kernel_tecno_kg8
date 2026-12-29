@@ -1210,15 +1210,10 @@ void fg_custom_init_from_header(void)
 
 
 #ifdef CONFIG_OF
-#ifndef OPLUS_FEATURE_CHG_BASIC
-static int fg_read_dts_val(const struct device_node *np,
-		const char *node_srting,
-		int *param, int unit)
-#else
+/* KG8 port: also called from mtk_ts_btsmdpa.c (thermal) */
 int fg_read_dts_val(const struct device_node *np,
 		const char *node_srting,
 		int *param, int unit)
-#endif
 {
 	static unsigned int val;
 

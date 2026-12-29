@@ -20,11 +20,13 @@ obj-$(CONFIG_CUSTOM_KERNEL_SENSOR_FUSION)	+= sensorfusion/
 #obj-$(CONFIG_MTK_KERNEL_GEOFENCE) += geofence/
 obj-$(CONFIG_CUSTOM_KERNEL_BIOMETRIC_SENSOR) += biometric/
 #ifdef OPLUS_FEATURE_SENSOR
-obj-y += oplus_sensor_devinfo/
+# KG8 port: Oplus sensor devinfo is not used
+#obj-y += oplus_sensor_devinfo/
 #endif //OPLUS_FEATURE_SENSOR
 #ifdef OPLUS_FEATURE_SENSORR_ALGORITHM
 #ifneq ($(OPLUS_FEATURE_SENSOR_ALGORITHM),)
-obj-y += oplus_virtual_sensor/
+# KG8 port: Oplus virtual sensors are not used
+#obj-y += oplus_virtual_sensor/
 #endif
 #endif //OPLUS_FEATURE_SENSOR_ALGORITHM
 else

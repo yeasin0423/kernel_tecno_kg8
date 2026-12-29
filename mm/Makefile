@@ -115,7 +115,8 @@ obj-$(CONFIG_HMM) += hmm.o
 #if defined(OPLUS_FEATURE_PROCESS_RECLAIM)
 #/* Kui.Zhang@TEC.Kernel.Performance, 2019-03-13, add new interface for process memory reclaim*/
 #ifeq ($(OPLUS_FEATURE_PROCESS_RECLAIM), yes)
-obj-$(CONFIG_PROCESS_RECLAIM_ENHANCE) += process_mm_reclaim.o
+# KG8 port: Oplus process reclaim is not used
+#obj-$(CONFIG_PROCESS_RECLAIM_ENHANCE) += process_mm_reclaim.o
 #else
 #obj-$(CONFIG_PROCESS_RECLAIM_ENHANCE) += process_mm_reclaim_weak.o
 #endif
