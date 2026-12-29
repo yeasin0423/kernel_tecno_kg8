@@ -75,7 +75,7 @@ jobs:
             echo "date:     $(date -u +%FT%TZ)"
             echo "compiler: $("$HOME/clang-r383902/bin/clang" --version | head -1)"
             echo "config:   $(grep -E '^CONFIG_LOCALVERSION=' out/.config || true)"
-            echo "version:  $(make -s -C . O=out kernelrelease 2>/dev/null || true)"
+            echo "version:  $(cat out/include/config/kernel.release)"
           } | tee out/build-info.txt
 
       - name: Upload kernel artifacts
