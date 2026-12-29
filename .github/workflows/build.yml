@@ -1,0 +1,93 @@
+name: Build KG8 kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      debug_info:
+        description: "Build with CONFIG_DEBUG_INFO (slow, large vmlinux)"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "kg8/prebuilt/**"
+
+concurrency:
+  group: kg8-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build kernel + boot.img
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            bc bison flex libssl-dev libelf-dev python3 cpio \
+            gcc-aarch64-linux-gnu
+
+      - name: Cache clang r383902 (Android 11 / KG8 stock compiler)
+        id: cache-clang
+        uses: actions/cache@v4
+        with:
+          path: ~/clang-r383902
+          key: clang-r383902-android-11.0.0_r48-v1
+
+      - name: Download clang r383902
+        if: steps.cache-clang.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/clang-r383902"
+          curl -fL --retry 3 -o /tmp/clang-r383902.tar.gz \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-11.0.0_r48/clang-r383902.tar.gz"
+          tar -xzf /tmp/clang-r383902.tar.gz -C "$HOME/clang-r383902"
+          rm -f /tmp/clang-r383902.tar.gz
+          "$HOME/clang-r383902/bin/clang" --version | head -1
+
+      - name: Build kernel
+        env:
+          DEBUG: ${{ inputs.debug_info && '1' || '0' }}
+        run: |
+          CLANG_DIR="$HOME/clang-r383902" bash kg8/build.sh
+
+      - name: Repack boot.img
+        run: |
+          python3 kg8/repack_boot.py \
+            --stock kg8/prebuilt/boot.img \
+            --kernel out/arch/arm64/boot/Image.gz \
+            --out out/boot-kg8.img
+          sha256sum out/boot-kg8.img out/arch/arm64/boot/Image.gz | tee out/SHA256SUMS
+
+      - name: Collect build info
+        run: |
+          {
+            echo "commit:   $GITHUB_SHA"
+            echo "run:      $GITHUB_RUN_ID"
+            echo "date:     $(date -u +%FT%TZ)"
+            echo "compiler: $("$HOME/clang-r383902/bin/clang" --version | head -1)"
+            echo "config:   $(grep -E '^CONFIG_LOCALVERSION=' out/.config || true)"
+            echo "version:  $(make -s -C . O=out kernelrelease 2>/dev/null || true)"
+          } | tee out/build-info.txt
+
+      - name: Upload kernel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kg8-kernel-${{ github.run_number }}
+          path: |
+            out/boot-kg8.img
+            out/arch/arm64/boot/Image.gz
+            out/.config
+            out/System.map
+            out/SHA256SUMS
+            out/build-info.txt
+          if-no-files-found: error
+          retention-days: 30
