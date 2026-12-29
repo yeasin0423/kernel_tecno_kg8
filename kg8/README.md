@@ -86,9 +86,9 @@ GitHub Actions (`.github/workflows/build.yml`) runs the same steps on push to
 `boot-kg8.img`, `Image.gz`, `.config`, `System.map` and `SHA256SUMS` as the
 `kg8-kernel-<run>` artifact.
 
-**Note:** build from a clean git tree. `scripts/setlocalversion` appends `+`
-to `CONFIG_LOCALVERSION` when the tree is dirty, which changes the kernel
-release string from the stock `4.14.186-g911263112f80-dirty`.
+`kg8/build.sh` exports `LOCALVERSION=""` so `scripts/setlocalversion` does not
+append `+` to the release string; the kernel reports the exact stock version
+`4.14.186-g911263112f80-dirty`, built with the stock clang r383902 / LLD 11.0.1.
 
 ## Flashing
 
