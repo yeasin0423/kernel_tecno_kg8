@@ -65,6 +65,7 @@ not built for KG8, so the call sites were made neutral:
 | `drivers/misc/mediatek/include/.../mtk_battery_table.h` | `g_FG_PSEUDO100` defined unconditionally |
 | `drivers/power/supply/mediatek/charger/mtk_chg_type_det.c` | `bypass_chgdet` moved out of the Oplus `#ifdef` |
 | `mm/slub.c` | `setup_page_debug()` stub added for the `!CONFIG_SLUB_DEBUG` path |
+| `drivers/media/platform/mtk-vcu/Makefile` | `mtk_vcodec_mem.o` linked once (was both inside `mtk-vcu.o` and standalone; lld rejects the duplicate) |
 | `fs/f2fs/super.c` | accepts `tran_gc` as a no-op mount option (KG8's stock `fstab.mt6768` mounts `/data` with `...,tran_gc`) |
 
 ## Build
