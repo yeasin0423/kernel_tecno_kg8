@@ -18,6 +18,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <linux/kg8_trace.h>
 #include <stdarg.h>
 
 #include <linux/compat.h>
@@ -120,6 +121,7 @@ void machine_shutdown(void)
  */
 void machine_halt(void)
 {
+	kg8_trace_stage(KG8_TR_MACHINE_HALT);
 	local_irq_disable();
 	smp_send_stop();
 	while (1);
@@ -133,10 +135,12 @@ void machine_halt(void)
  */
 void machine_power_off(void)
 {
+	kg8_trace_stage(KG8_TR_MACHINE_POWER_OFF);
 	local_irq_disable();
 	smp_send_stop();
 	if (pm_power_off)
 		pm_power_off();
+	kg8_trace_stage(KG8_TR_POWEROFF_RETURNED);
 }
 
 /*
@@ -150,6 +154,7 @@ void machine_power_off(void)
  */
 void machine_restart(char *cmd)
 {
+	kg8_trace_stage(KG8_TR_MACHINE_RESTART);
 	/* Disable interrupts first */
 	local_irq_disable();
 	smp_send_stop();
@@ -167,6 +172,7 @@ void machine_restart(char *cmd)
 	else
 		do_kernel_restart(cmd);
 
+	kg8_trace_stage(KG8_TR_RESTART_RETURNED);
 	/*
 	 * Whoops - the architecture was unable to reboot.
 	 */

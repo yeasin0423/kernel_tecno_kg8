@@ -22,6 +22,7 @@
 #include <linux/notifier.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
+#include <linux/kg8_trace.h>
 #include <linux/genhd.h>
 #include <linux/kallsyms.h>
 #include <linux/mutex.h>
@@ -2847,14 +2848,26 @@ EXPORT_SYMBOL_GPL(device_move);
 /**
  * device_shutdown - call ->shutdown() on each device to shutdown.
  */
+static bool kg8_dev_has_shutdown(struct device *dev)
+{
+	return (dev->class && dev->class->shutdown_pre) ||
+	       (dev->bus && dev->bus->shutdown) ||
+	       (dev->driver && dev->driver->shutdown);
+}
+
 void device_shutdown(void)
 {
 	struct device *dev, *parent;
+	int trace_idx = 0;
 
+	kg8_trace_stage(KG8_TR_DEVSHUT_ENTER);
 	wait_for_device_probe();
+	kg8_trace_stage(KG8_TR_DEVSHUT_PROBED);
 	device_block_probing();
+	kg8_trace_stage(KG8_TR_DEVSHUT_BLOCKED);
 
 	cpufreq_suspend();
+	kg8_trace_stage(KG8_TR_DEVSHUT_CPUFREQ);
 
 	spin_lock(&devices_kset->list_lock);
 	/*
@@ -2889,6 +2902,11 @@ void device_shutdown(void)
 		pm_runtime_get_noresume(dev);
 		pm_runtime_barrier(dev);
 
+		if (kg8_dev_has_shutdown(dev)) {
+			kg8_trace_dev((u8)trace_idx);
+			kg8_trace_stage(KG8_TR_DEVSHUT_DEV);
+		}
+
 		if (dev->class && dev->class->shutdown_pre) {
 			if (initcall_debug)
 				dev_info(dev, "shutdown_pre\n");
@@ -2904,6 +2922,11 @@ void device_shutdown(void)
 			dev->driver->shutdown(dev);
 		}
 
+		if (kg8_dev_has_shutdown(dev)) {
+			kg8_trace_stage(KG8_TR_DEVSHUT_DEV_DONE);
+			trace_idx++;
+		}
+
 		device_unlock(dev);
 		if (parent)
 			device_unlock(parent);
@@ -2914,6 +2937,50 @@ void device_shutdown(void)
 		spin_lock(&devices_kset->list_lock);
 	}
 	spin_unlock(&devices_kset->list_lock);
+	kg8_trace_stage(KG8_TR_DEVSHUT_DONE);
+}
+
+/*
+ * KG8 reboot tracer: reproduce the device_shutdown() order so the index
+ * recorded in RTC_AL_DOM can be resolved to a device name after the next boot.
+ */
+int kg8_trace_shutdown_dev_count(void)
+{
+	struct device *dev;
+	int idx = 0;
+
+	if (!devices_kset)
+		return 0;
+	spin_lock(&devices_kset->list_lock);
+	list_for_each_entry_reverse(dev, &devices_kset->list, kobj.entry) {
+		if (kg8_dev_has_shutdown(dev))
+			idx++;
+	}
+	spin_unlock(&devices_kset->list_lock);
+	return idx;
+}
+
+int kg8_trace_shutdown_dev_name(int idx, char *buf, size_t len)
+{
+	struct device *dev;
+	int cur = 0;
+	int ret = -ENOENT;
+
+	if (!devices_kset)
+		return ret;
+	spin_lock(&devices_kset->list_lock);
+	list_for_each_entry_reverse(dev, &devices_kset->list, kobj.entry) {
+		if (!kg8_dev_has_shutdown(dev))
+			continue;
+		if (cur == idx) {
+			snprintf(buf, len, "%s", dev_name(dev));
+			ret = 0;
+			break;
+		}
+		cur++;
+	}
+	spin_unlock(&devices_kset->list_lock);
+	return ret;
 }
 
 /*

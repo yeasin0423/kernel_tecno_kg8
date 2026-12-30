@@ -21,6 +21,7 @@
 #include <mt-plat/mtk_rtc.h>
 #include <asm/system_misc.h>
 #include <linux/console.h>
+#include <linux/kg8_trace.h>
 #ifdef CONFIG_MTK_SECURITY_SW_SUPPORT
 #include <sec_hal.h>
 #endif
@@ -669,6 +670,7 @@ void arch_reset(char mode, const char *cmd)
 	int res = 0;
 	struct wd_api *wd_api = NULL;
 
+	kg8_trace_stage(KG8_TR_ARCH_RESET);
 	res = get_wd_api(&wd_api);
 	pr_info("%s: cmd = %s\n", __func__, cmd ? : "NULL");
 	dump_stack();
@@ -727,11 +729,14 @@ void arch_reset(char mode, const char *cmd)
 
 	if (res) {
 		pr_notice("%s, get wd api error %d\n", __func__, res);
+		kg8_trace_stage(KG8_TR_WDAPI_ERR);
 	} else {
 		/* disable dfd count in normal reboot */
 		if (!(reboot & WD_SW_RESET_KEEP_DDR_RESERVE))
 			wd_api->wd_dfd_count_en(0);
+		kg8_trace_stage(KG8_TR_WD_SW_RESET);
 		wd_api->wd_sw_reset(reboot);
+		kg8_trace_stage(KG8_TR_WD_SW_RESET_RETURNED);
 	}
  #endif
 }

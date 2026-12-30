@@ -563,3 +563,52 @@ Stock has no reference to `psci_sys_reset`, i.e. it never installs it.
 Fix: keep `arm_pm_restart` NULL when `CONFIG_MTK_WD_KICKER` is enabled so
 `do_kernel_restart()` reaches `mtk_arch_reset_handle()` -> `arch_reset()` ->
 `rtc_mark_fast()` / `rtc_mark_recovery()` -> `wdt_arch_reset()`.
+
+Note after re-checking the binary: `psci_dt_init()` runs from `setup_arch()`
+before any initcall, and `mtk_arch_reset_init()` (pure_initcall) does
+`arm_pm_restart = NULL`, so PSCI's assignment was already undone at runtime.
+The guard is still kept as belt-and-braces, but it is **not** what fixes the
+reboot problem.
+
+## Bring-up #10: reboot/poweroff tracer in RTC spare bits
+
+The build before #9b made *every* shutdown mode (reboot, bootloader,
+recovery, power off) leave the phone apparently dead, with no ramoops/last_kmsg
+and BROM hard to reach.  Disassembly comparison against `stock_vmlinux.elf`
+showed that `machine_restart`, `arch_reset`, `wdt_arch_reset` and
+`mt_power_off` are instruction-identical to stock, so the stall must happen
+earlier: in the reboot notifier chain, `usermodehelper_disable()`,
+`device_shutdown()` or `syscore_shutdown()`.
+
+To locate it, the shutdown path now records a stage code in `RTC_SPAR0[15:8]`
+and the index of the device being shut down in `RTC_AL_DOM[15:8]`.  Both bytes
+are reserved on MT6358 in this config (OPLUS_BUG_STABILITY is off) and are
+battery backed, so they survive a reset or a battery pull.
+
+Stages (`include/linux/kg8_trace.h`): 0x01 reboot syscall, 0x02/0x03 restart
+prepare/notifier done, 0x04 usermodehelper disabled, 0x05..0x09
+device_shutdown enter/wait_probe/probing_blocked/cpufreq_suspend/done,
+0x0a migrate, 0x0b/0x0c syscore enter/done, 0x0d machine_restart,
+0x0f arch_reset, 0x11 wd_sw_reset, 0x13/0x14 wdt_arch_reset/before pwrap
+disable, 0x15..0x1a poweroff path, 0x1d in a device shutdown callback (index
+in the dev register), 0x1e callback returned.
+
+After the next boot:
+
+```bash
+adb shell "su -c 'cat /proc/kg8_reboot_trace'"
+```
+
+prints the recorded stage, device index and name, raw register values, and the
+full index -> device-name list in the same order `device_shutdown()` walks
+(devices are shut down in reverse registration order).  Writing anything to
+the file clears the record:
+
+```bash
+adb shell "su -c 'echo clear > /proc/kg8_reboot_trace'"
+```
+
+If the phone hangs in a shutdown mode, force it off, boot the stock/previous
+kernel or the same build again and read `/proc/kg8_reboot_trace`: the stage
+byte says how far the kernel got and `dev_name` names the callback that never
+returned.
