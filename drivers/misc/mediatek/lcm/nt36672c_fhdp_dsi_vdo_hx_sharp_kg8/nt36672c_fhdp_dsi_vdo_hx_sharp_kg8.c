@@ -512,7 +512,7 @@ static void *lcm_switch_mode(int mode)
 }
 
 struct LCM_DRIVER nt36672c_fhdp_dsi_vdo_hx_sharp_kg8_lcm_drv = {
-	.name = "nt36672c_fhdp_dsi_vdo_hx_sharp_kg8_lcm_drv",
+	.name = "nt36672c_fhdp_dsi_vdo_hx_sharp_kg8",
 	.set_util_funcs = lcm_set_util_funcs,
 	.get_params = lcm_get_params,
 	.init = lcm_init,

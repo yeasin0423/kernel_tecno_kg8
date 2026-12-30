@@ -364,11 +364,19 @@ static unsigned int eem_is_enabled(void)
 #endif
 }
 
-static void upower_wait_for_eem_volt_done(void)
+static void upower_init_lkgidx(void);
+static void upower_init_volt(void);
+
+static int upower_wait_for_eem_volt_done(void)
 {
 #ifndef EEM_NOT_SET_VOLT
 	unsigned char eem_volt_not_ready = 0;
-	int i;
+	int i, retry = 5000;
+
+	if (!upower_tbl_ref) {
+		pr_err("[UPOWER] tbl_ref is NULL, skip waiting for eem\n");
+		return -1;
+	}
 
 	udelay(100);
 	while (1) {
@@ -379,10 +387,18 @@ static void upower_wait_for_eem_volt_done(void)
 		}
 		if (!eem_volt_not_ready)
 			break;
+		if (--retry == 0) {
+			/* never spin forever in a late_initcall: the watchdog
+			 * would reset the phone with no log at all
+			 */
+			pr_err("[UPOWER] eem volt not ready after 500ms, using default table\n");
+			return -1;
+		}
 		/* if eem volt not ready, wait 100us */
 		udelay(100);
 	}
 #endif
+	return 0;
 }
 
 static void upower_init_lkgidx(void)
@@ -886,8 +902,9 @@ static int __init upower_init(void)
 		upower_error("eem is not enabled\n");
 		upower_init_lkgidx();
 		upower_init_volt();
-	} else {
-		upower_wait_for_eem_volt_done();
+	} else if (upower_wait_for_eem_volt_done()) {
+		upower_init_lkgidx();
+		upower_init_volt();
 	}
 
 	upower_update_dyn_pwr();

@@ -2159,6 +2159,10 @@ int _mtkfb_internal_test(unsigned long va, unsigned int w, unsigned int h)
 struct tag_video_lfb {
 	u64 fb_base;
 	u32 islcmfound;
+	/* KG8's LK (and the stock kernel) have a "lcm status" field here;
+	 * without it lcmname is read 4 bytes early and comes out empty.
+	 */
+	u32 islcm_inited;
 	u32 fps;
 	u32 vram;
 	char lcmname[1];	/* this is the minimum size */
@@ -2276,7 +2280,7 @@ static int __parse_tag_videolfb(struct device_node *node)
 		islcmconnected = videolfb_tag->islcmfound;
 		vramsize = videolfb_tag->vram;
 		fb_base = videolfb_tag->fb_base;
-		is_lcm_inited = 1;
+		is_lcm_inited = videolfb_tag->islcm_inited;
 
 		return 0;
 	}

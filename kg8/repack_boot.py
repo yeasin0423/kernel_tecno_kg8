@@ -87,6 +87,11 @@ def build(stock, kernel, out_path, pad_to_stock=True):
 
     header = bytearray(stock["header"])
     struct.pack_into("<I", header, 8, len(kernel))
+    # KG8 bring-up: trace every initcall so a silent hang is identifiable
+    cmdline = stock["cmdline"]
+    if b"initcall_debug" not in cmdline and len(cmdline) + 16 < 512:
+        header[64:576] = b"\0" * 512
+        header[64:64 + len(cmdline) + 15] = cmdline + b" initcall_debug"
     if stock["rec_size"]:
         # recovery_dtbo_offset is relative to the start of the image
         rec_off = page + align(len(kernel), page) + align(stock["rsize"], page)

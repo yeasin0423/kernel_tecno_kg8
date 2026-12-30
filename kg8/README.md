@@ -253,3 +253,45 @@ register (`pte=0`) -> oops -> panic -> bootloop.
 
 Fix: use a signed `int` for the property count and treat a missing
 `sspm_mem_tbl` as "use built-in layout".
+
+## Bootloop #3: LK videolfb tag layout + panel driver names (fixed)
+
+Third boot got much further: sspm probes cleanly, and the screen even shows a
+green line at the top edge. The kernel then stops logging at 2.46 s with no
+panic (watchdog reset). The display errors explain most of it:
+
+```
+[DISP][disp_lcm_probe #1210]ERROR:FATAL ERROR: can't found lcm driver: in linux kernel driver
+[DISP][disp_lcm_probe #1220]ERROR:FATAL ERROR!!!No LCM Driver defined
+[M4U] error: larb=0,module=DISP_OVL0,va=0x0,size=6017 ... m4u_alloc_mva returns fail: -22
+```
+
+Two bugs, both found by comparing with the stock kernel:
+
+1. **`struct tag_video_lfb` is 4 bytes short.**  The stock kernel reads
+   `lcmname` at offset 0x18 and `fps` at 0x10; this tree's struct has no
+   "lcm status" field, so it reads `lcmname` at 0x14 (the low byte of `vram`,
+   which is 0x00) and `vram` at 0x10 (fps = 6000). Result: the panel name
+   comes out empty ("can't found lcm driver:") and the framebuffer size is
+   6000 bytes instead of 0x17e8000, which is why `m4u_alloc_mva` fails with
+   `size=6017`.
+   Fixed by adding the missing `u32 islcm_inited` field and taking
+   `is_lcm_inited` from the tag like stock does.
+
+2. **Panel `.name` must match LK's videolfb-lcmname.**  LK (and the stock
+   kernel's LCM_DRIVER structs) use the plain names
+   `nt36672c_fhdp_dsi_vdo_hx_sharp_kg8` / `..._tm_tm_kg8`; the generated
+   drivers used the `..._lcm_drv` suffix, so `disp_lcm_probe` would not match
+   even with a correct name from the tag. Renamed.
+
+Also, to catch the silent hang (no panic output, log just stops after the
+`_mt_cpufreq_pdrv_init` late initcall) the next build traces initcalls:
+
+- `init/main.c`: `initcall_debug` messages are printed at KERN_INFO.
+- `repack_boot.py`: `initcall_debug` is appended to the boot cmdline.
+- `upower_v2`: `upower_wait_for_eem_volt_done()` was an unbounded
+  `while (1)` loop; it now times out after 500 ms, logs an error and falls
+  back to the default table (so a missing EEM result can no longer freeze
+  a late_initcall).
+
+Remove `initcall_debug` from `repack_boot.py` once the phone boots.
