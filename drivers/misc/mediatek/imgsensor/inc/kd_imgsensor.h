@@ -1101,6 +1101,26 @@
 #define SENSOR_DRVNAME_OV64B_MIPI_RAW_APOLLOW            "ov64b_mipi_raw_apollow"
 #define SENSOR_DRVNAME_S5K3P9SP_MIPI_RAW_APOLLOW         "s5k3p9sp_mipi_raw_apollow"
 
+/* KG8 (Tecno Spark 8 Pro) sensors, matching the stock kernel sensor list */
+#ifndef S5KGM1ST_SENSOR_ID
+#define S5KGM1ST_SENSOR_ID                      0xF8D1
+#endif
+#ifndef SENSOR_DRVNAME_S5KGM1ST_MIPI_RAW
+#define SENSOR_DRVNAME_S5KGM1ST_MIPI_RAW        "s5kgm1st_mipi_raw"
+#endif
+#define S5KGM1STEXT2_SENSOR_ID                  0x2000F8D1
+#define SENSOR_DRVNAME_S5KGM1STEXT2_MIPI_RAW    "s5kgm1stext2_mipi_raw"
+#define OV8856FF_SENSOR_ID                      0x885A
+#define SENSOR_DRVNAME_OV8856FF_MIPI_RAW        "ov8856ff_mipi_raw"
+#define GC08A3_SENSOR_ID                        0x08a3
+#define GC02M1B_RAW_SENSOR_ID                   0x02e1
+#define SENSOR_DRVNAME_GC02M1B_MIPI_RAW         "gc02m1b_mipi_raw"
+#define ROID_OV02B1B_SENSOR_ID                  0x02B1
+#define OV02B1B_MIPI_SENSOR_ID                  0x02B1
+#define SENSOR_DRVNAME_OV02B1B_MIPI_RAW         "ov02b1b_mipi_raw"
+#define GC6153_SENSOR_ID                        0x6153
+#define SENSOR_DRVNAME_GC6153_SERIAL_YUV        "gc6153_serial_yuv"
+
 /******************************************************************************
  *
  ******************************************************************************/
