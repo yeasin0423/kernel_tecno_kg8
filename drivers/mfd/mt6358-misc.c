@@ -23,10 +23,7 @@
 #include <linux/of_address.h>
 #include <linux/of_device.h>
 #include <linux/of_irq.h>
-#include <linux/kg8_trace.h>
 #include <linux/io.h>
-#include <linux/proc_fs.h>
-#include <linux/seq_file.h>
 #include <linux/mfd/mt6358/core.h>
 #include <linux/mfd/mt6358/rtc_misc.h>
 #if defined(CONFIG_MTK_PMIC_CHIP_MT6358)
@@ -423,176 +420,6 @@ static int rtc_write_trigger(void)
 		return ret;
 
 	return rtc_busy_wait();
-}
-
-/*
- * KG8 reboot/poweroff progress trace.
- *
- * RTC_AL_DOW[15:8] (RTC_NEW_SPARE2) and RTC_AL_DOM[15:8] (RTC_NEW_SPARE1)
- * are reserved bits on MT6358 in this build and are battery backed, so they
- * keep the last shutdown stage and the device-name hash across a reset (or a
- * battery pull).  RTC_SPAR0[15:8] is NOT used: the bootloader overwrites it
- * with 0x05 on every boot.
- * /proc/kg8_reboot_trace decodes them after the next boot.
- */
-static u8 kg8_saved_stage;
-static u8 kg8_saved_dev;
-
-u8 kg8_trace_get_stage(void)
-{
-	unsigned int v = 0;
-
-	if (!rtc_misc)
-		return 0;
-	if (rtc_field_read(RTC_AL_DOW, 0xff00, 8, &v))
-		return 0;
-	return (u8)v;
-}
-EXPORT_SYMBOL(kg8_trace_get_stage);
-
-void kg8_trace_stage(u8 stage)
-{
-	if (!rtc_misc)
-		return;
-	rtc_update_bits(RTC_AL_DOW, 0xff00, ((unsigned int)stage) << 8);
-	rtc_write_trigger();
-}
-EXPORT_SYMBOL(kg8_trace_stage);
-
-u8 kg8_trace_get_dev(void)
-{
-	unsigned int v = 0;
-
-	if (!rtc_misc)
-		return 0;
-	if (rtc_field_read(RTC_AL_DOM, 0xff00, 8, &v))
-		return 0;
-	return (u8)v;
-}
-EXPORT_SYMBOL(kg8_trace_get_dev);
-
-void kg8_trace_dev(u8 hash)
-{
-	if (!rtc_misc)
-		return;
-	rtc_update_bits(RTC_AL_DOM, 0xff00, ((unsigned int)hash) << 8);
-	rtc_write_trigger();
-}
-EXPORT_SYMBOL(kg8_trace_dev);
-
-static const char *kg8_trace_stage_name(u8 stage)
-{
-	switch (stage) {
-	case KG8_TR_NONE: return "NONE";
-	case KG8_TR_SYS_REBOOT: return "SYS_REBOOT (reboot syscall)";
-	case KG8_TR_RESTART_PREPARE: return "RESTART_PREPARE";
-	case KG8_TR_NOTIFIER_DONE: return "RESTART_NOTIFIER_DONE";
-	case KG8_TR_UMH_DISABLED: return "USERMODEHELPER_DISABLED";
-	case KG8_TR_DEVSHUT_ENTER: return "DEVICE_SHUTDOWN_ENTER";
-	case KG8_TR_DEVSHUT_PROBED: return "DEVICE_SHUTDOWN_WAIT_PROBE_DONE";
-	case KG8_TR_DEVSHUT_BLOCKED: return "DEVICE_SHUTDOWN_PROBING_BLOCKED";
-	case KG8_TR_DEVSHUT_CPUFREQ: return "DEVICE_SHUTDOWN_CPUFREQ_SUSPENDED";
-	case KG8_TR_DEVSHUT_DONE: return "DEVICE_SHUTDOWN_DONE";
-	case KG8_TR_DEVSHUT_DEV: return "DEVICE_SHUTDOWN_IN_CALLBACK";
-	case KG8_TR_DEVSHUT_DEV_DONE: return "DEVICE_SHUTDOWN_CALLBACK_DONE";
-	case KG8_TR_DEVSHUT_PRE_LOCK: return "DEVICE_SHUTDOWN_PRE_LOCK";
-	case KG8_TR_DEVSHUT_POST_PARENT_LOCK: return "DEVICE_SHUTDOWN_POST_PARENT_LOCK";
-	case KG8_TR_DEVSHUT_POST_DEV_LOCK: return "DEVICE_SHUTDOWN_POST_DEV_LOCK";
-	case KG8_TR_DEVSHUT_POST_PM_BARRIER: return "DEVICE_SHUTDOWN_POST_PM_BARRIER";
-	case KG8_TR_DEVSHUT_ITER_DONE: return "DEVICE_SHUTDOWN_ITER_DONE";
-	case KG8_TR_WAIT_PROBE_ENTER: return "WAIT_FOR_DEVICE_PROBE_ENTER";
-	case KG8_TR_WAIT_PROBE_FLUSHED: return "WAIT_FOR_DEVICE_PROBE_DEFERRED_FLUSHED";
-	case KG8_TR_WAIT_PROBE_PROBING: return "WAIT_FOR_DEVICE_PROBE_WAITING_PROBE_COUNT";
-	case KG8_TR_WAIT_PROBE_COUNT0: return "WAIT_FOR_DEVICE_PROBE_ASYNC_WAIT";
-	case KG8_TR_WAIT_PROBE_ASYNC_DONE: return "WAIT_FOR_DEVICE_PROBE_DONE";
-	case KG8_TR_DEFERRED_WORK: return "DEFERRED_PROBE_WORK";
-	case KG8_TR_MIGRATE: return "MIGRATE_TO_REBOOT_CPU";
-	case KG8_TR_SYSCORE: return "SYSCORE_SHUTDOWN";
-	case KG8_TR_SYSCORE_DONE: return "SYSCORE_SHUTDOWN_DONE";
-	case KG8_TR_MACHINE_RESTART: return "MACHINE_RESTART";
-	case KG8_TR_RESTART_RETURNED: return "MACHINE_RESTART_RETURNED";
-	case KG8_TR_ARCH_RESET: return "ARCH_RESET";
-	case KG8_TR_WDAPI_ERR: return "WD_API_ERROR";
-	case KG8_TR_WD_SW_RESET: return "WD_SW_RESET";
-	case KG8_TR_WD_SW_RESET_RETURNED: return "WD_SW_RESET_RETURNED";
-	case KG8_TR_WDT_ARCH_RESET: return "WDT_ARCH_RESET";
-	case KG8_TR_WDT_BEFORE_PWRAP: return "WDT_RESET_BEFORE_PWRAP_DISABLE";
-	case KG8_TR_SHUTDOWN_PREPARE: return "SHUTDOWN_PREPARE";
-	case KG8_TR_POWEROFF_ENTER: return "POWEROFF_ENTER";
-	case KG8_TR_MACHINE_POWER_OFF: return "MACHINE_POWER_OFF";
-	case KG8_TR_PM_POWER_OFF: return "MT_POWER_OFF";
-	case KG8_TR_PM_POWER_OFF_DONE: return "MT_POWER_OFF_DONE";
-	case KG8_TR_POWEROFF_RETURNED: return "MACHINE_POWER_OFF_RETURNED";
-	case KG8_TR_KERNEL_HALT: return "KERNEL_HALT";
-	case KG8_TR_MACHINE_HALT: return "MACHINE_HALT";
-	default: return "UNKNOWN";
-	}
-}
-
-static int kg8_trace_proc_show(struct seq_file *m, void *v)
-{
-	unsigned int spar0 = 0, aldow = 0, aldom = 0;
-	char name[64], cand[256];
-	int i, n, matches;
-
-	if (rtc_misc) {
-		rtc_read(RTC_SPAR0, &spar0);
-		rtc_read(RTC_AL_DOW, &aldow);
-		rtc_read(RTC_AL_DOM, &aldom);
-	}
-
-	seq_printf(m, "stage=0x%02x (%s)\n", kg8_saved_stage,
-		   kg8_trace_stage_name(kg8_saved_stage));
-	seq_printf(m, "dev_hash=0x%02x\n", kg8_saved_dev);
-	matches = kg8_trace_hash_names(kg8_saved_dev, cand, sizeof(cand));
-	if (matches)
-		seq_printf(m, "dev_name=%s (hash matches %d)\n",
-			   cand, matches);
-	else
-		seq_puts(m, "dev_name=?\n");
-	seq_printf(m, "raw_spar0=0x%04x raw_al_dow=0x%04x raw_al_dom=0x%04x\n",
-		   spar0, aldow, aldom);
-
-	n = kg8_trace_shutdown_dev_count();
-	seq_printf(m, "shutdown_devices=%d\n", n);
-	for (i = 0; i < n && i < 255; i++) {
-		if (!kg8_trace_shutdown_dev_name(i, name, sizeof(name)))
-			seq_printf(m, "[%d] 0x%02x %s%s\n", i,
-				   kg8_dev_hash(name), name,
-				   kg8_dev_hash(name) == kg8_saved_dev ?
-				   " *" : "");
-	}
-	return 0;
-}
-
-static int kg8_trace_proc_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, kg8_trace_proc_show, NULL);
-}
-
-static ssize_t kg8_trace_proc_write(struct file *file, const char __user *ubuf,
-				    size_t count, loff_t *ppos)
-{
-	/* Writing anything clears the recorded trace. */
-	kg8_trace_stage(0);
-	kg8_trace_dev(0);
-	kg8_saved_stage = 0;
-	kg8_saved_dev = 0;
-	return count;
-}
-
-static const struct file_operations kg8_trace_fops = {
-	.open = kg8_trace_proc_open,
-	.read = seq_read,
-	.write = kg8_trace_proc_write,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
-
-static void kg8_trace_snapshot(void)
-{
-	kg8_saved_stage = kg8_trace_get_stage();
-	kg8_saved_dev = kg8_trace_get_dev();
 }
 
 static int mtk_rtc_get_spare_register(enum rtc_spare_enum cmd)
@@ -1265,7 +1092,6 @@ void mt_power_off(void)
 
 	pr_notice("%s\n", __func__);
 	dump_stack();
-	kg8_trace_stage(KG8_TR_PM_POWER_OFF);
 
 	spin_lock_irqsave(&rtc_misc->lock, flags);
 
@@ -1328,7 +1154,6 @@ void mt_power_off(void)
 	pmic_config_interface(PMIC_RG_PWRHOLD_ADDR, 0,
 			PMIC_RG_PWRHOLD_MASK, PMIC_RG_PWRHOLD_SHIFT);
 
-	kg8_trace_stage(KG8_TR_PM_POWER_OFF_DONE);
 	return;
 
 exit:
@@ -1418,9 +1243,6 @@ static int mt6358_misc_probe(struct platform_device *pdev)
 		rtc_misc->addr_base = RTC_DSN_ID;
 	pr_notice("%s: rtc_misc->addr_base =0x%x\n",
 				__func__, rtc_misc->addr_base);
-
-	kg8_trace_snapshot();
-	proc_create("kg8_reboot_trace", 0644, NULL, &kg8_trace_fops);
 
 	if (of_property_read_bool(pdev->dev.of_node, "apply-lpsd-solution")) {
 		spin_lock_irqsave(&misc->lock, flags);

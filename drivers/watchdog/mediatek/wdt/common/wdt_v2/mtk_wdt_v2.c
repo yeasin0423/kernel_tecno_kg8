@@ -15,7 +15,6 @@
 #define __USING_DUMMY_WDT_DRV__
 #endif
 
-#include <linux/kg8_trace.h>
 #include <linux/init.h>        /* For init/exit macros */
 #include <linux/module.h>      /* For MODULE_ marcros  */
 #include <linux/kernel.h>
@@ -601,7 +600,6 @@ void wdt_arch_reset(char mode)
 	unsigned int non_rst2 = 0;
 
 	pr_debug("%s: mode=0x%x\n", __func__, mode);
-	kg8_trace_stage(KG8_TR_WDT_ARCH_RESET);
 
 #ifdef OPLUS_BUG_STABILITY
 	if(is_kernel_panic)
@@ -733,7 +731,6 @@ void wdt_arch_reset(char mode)
 	/* delay awhile to make above dump as complete as possible */
 	udelay(100);
 
-	kg8_trace_stage(KG8_TR_WDT_BEFORE_PWRAP);
 #ifdef CONFIG_MTK_PMIC_NEW_ARCH
 	if (rst_mode == WDT_RST_MODE_PMIC &&
 			mode == WD_SW_RESET_BYPASS_PWR_KEY) {

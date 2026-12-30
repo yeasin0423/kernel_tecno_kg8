@@ -6,7 +6,6 @@
 
 #define pr_fmt(fmt)	"reboot: " fmt
 
-#include <linux/kg8_trace.h>
 #include <linux/ctype.h>
 #include <linux/export.h>
 #include <linux/kexec.h>
@@ -68,12 +67,9 @@ EXPORT_SYMBOL_GPL(emergency_restart);
 
 void kernel_restart_prepare(char *cmd)
 {
-	kg8_trace_stage(KG8_TR_RESTART_PREPARE);
 	blocking_notifier_call_chain(&reboot_notifier_list, SYS_RESTART, cmd);
-	kg8_trace_stage(KG8_TR_NOTIFIER_DONE);
 	system_state = SYSTEM_RESTART;
 	usermodehelper_disable();
-	kg8_trace_stage(KG8_TR_UMH_DISABLED);
 	device_shutdown();
 }
 
@@ -218,11 +214,8 @@ void migrate_to_reboot_cpu(void)
 void kernel_restart(char *cmd)
 {
 	kernel_restart_prepare(cmd);
-	kg8_trace_stage(KG8_TR_MIGRATE);
 	migrate_to_reboot_cpu();
-	kg8_trace_stage(KG8_TR_SYSCORE);
 	syscore_shutdown();
-	kg8_trace_stage(KG8_TR_SYSCORE_DONE);
 	if (!cmd)
 		pr_emerg("Restarting system\n");
 	else
@@ -234,13 +227,10 @@ EXPORT_SYMBOL_GPL(kernel_restart);
 
 static void kernel_shutdown_prepare(enum system_states state)
 {
-	kg8_trace_stage(KG8_TR_SHUTDOWN_PREPARE);
 	blocking_notifier_call_chain(&reboot_notifier_list,
 		(state == SYSTEM_HALT) ? SYS_HALT : SYS_POWER_OFF, NULL);
-	kg8_trace_stage(KG8_TR_NOTIFIER_DONE);
 	system_state = state;
 	usermodehelper_disable();
-	kg8_trace_stage(KG8_TR_UMH_DISABLED);
 	device_shutdown();
 }
 /**
@@ -250,13 +240,9 @@ static void kernel_shutdown_prepare(enum system_states state)
  */
 void kernel_halt(void)
 {
-	kg8_trace_stage(KG8_TR_KERNEL_HALT);
 	kernel_shutdown_prepare(SYSTEM_HALT);
-	kg8_trace_stage(KG8_TR_MIGRATE);
 	migrate_to_reboot_cpu();
-	kg8_trace_stage(KG8_TR_SYSCORE);
 	syscore_shutdown();
-	kg8_trace_stage(KG8_TR_SYSCORE_DONE);
 	pr_emerg("System halted\n");
 	kmsg_dump(KMSG_DUMP_HALT);
 	machine_halt();
@@ -270,15 +256,11 @@ EXPORT_SYMBOL_GPL(kernel_halt);
  */
 void kernel_power_off(void)
 {
-	kg8_trace_stage(KG8_TR_POWEROFF_ENTER);
 	kernel_shutdown_prepare(SYSTEM_POWER_OFF);
 	if (pm_power_off_prepare)
 		pm_power_off_prepare();
-	kg8_trace_stage(KG8_TR_MIGRATE);
 	migrate_to_reboot_cpu();
-	kg8_trace_stage(KG8_TR_SYSCORE);
 	syscore_shutdown();
-	kg8_trace_stage(KG8_TR_SYSCORE_DONE);
 	pr_emerg("Power down\n");
 	kmsg_dump(KMSG_DUMP_POWEROFF);
 	machine_power_off();
@@ -330,8 +312,6 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
 		cmd = LINUX_REBOOT_CMD_HALT;
 
 	mutex_lock(&reboot_mutex);
-	kg8_trace_stage(KG8_TR_SYS_REBOOT);
-	kg8_trace_dev(0xff);
 	switch (cmd) {
 	case LINUX_REBOOT_CMD_RESTART:
 		kernel_restart(NULL);
