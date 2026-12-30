@@ -296,51 +296,57 @@ Also, to catch the silent hang (no panic output, log just stops after the
 
 Remove `initcall_debug` from `repack_boot.py` once the phone boots.
 
-## Bootloop #4: `ipi_cpu_dvfs_rtask` busy loop starves `cpufreq_mutex` (fixed)
+## Bootloop #4: silent hang inside `_mt_cpufreq_init()` (diagnosing)
 
-With initcall tracing on, the fourth boot log ends with:
+Fifth log (with `KG8CPUF` checkpoints) narrows the hang down precisely:
 
 ```
-calling  _mt_cpufreq_pdrv_init+0x0/0x11c @ 1
+calling  _mt_cpufreq_pdrv_init
 [Power/cpufreq] @@~ _mt_cpufreq_pdrv_init DVFS state = 1
-[Power/cpufreq] cluster_id = 0, cluster_cpuid = 0
-[Power/cpufreq] cluster_id = 1, cluster_cpuid = 6
-[Power/cpufreq] 5 6, 0, (1000, 750)      <- _mt_cpufreq_pdrv_probe()
-[Power/cpufreq] 5 6, 0, (1000, 750)      <- _mt_cpufreq_init(), cluster 0
+KG8CPUF: pdrv_init dts_map done
+KG8CPUF: pdrv_init cpuhvfs_module_init ret=0
+KG8CPUF: pdrv_init platform_driver_register
+[Power/cpufreq] 5 6, 0, (1000, 750)        <- probe -> _mt_cpufreq_get_cpu_level()
+KG8CPUF: probe entry
+KG8CPUF: probe regulator_map ret=0
+KG8CPUF: probe calling cpufreq_register_driver
+cpufreq: KG8CPUF: online cpu=0 calling driver->init
+[Power/cpufreq] 5 6, 0, (1000, 750)        <- init -> _mt_cpufreq_get_cpu_level()
+KG8CPUF: init id=0 lv=6
+KG8CPUF: init setup_freqs ret=0
+KG8CPUF: init mutex_lock
+KG8CPUF: init mutex_locked
+KG8CPUF: init sync_opp done
+KG8CPUF: init cur=1175000 min=500000 max=1800000
 <no more output, no panic, watchdog reset ~10 s later>
 ```
 
-`_mt_cpufreq_pdrv_init()` does `cpuhvfs_module_init()` right before
-`platform_driver_register()`, and that function starts a kthread named
-`ipi_cpu_dvfs_rtask` (`Ripi_cpu_dvfs_thread()` in `mtk_cpufreq_hybrid.c`).
-Its loop is supposed to block in `sspm_ipi_recv_wait()` / `mtk_ipi_recv()`
-or `wait_for_completion()`, but every one of those calls sits behind
-`USE_SSPM_VER_V1` / `USE_SSPM_VER_V2` / `CONFIG_MTK_TINYSYS_MCUPM_SUPPORT`,
-and **this tree never defines `USE_SSPM_VER_V1` anywhere** (the stock KG8
-kernel does: `dvfs_to_spm2_command`, `sspm_ipi_recv_registration_ex` and
-`sspm_ipi_recv_wait` are all present in `stock_vmlinux.elf`).  With none of
-the three defined, the thread's loop body has no blocking call at all: it
-spins at 100 % and calls `mutex_lock(&cpufreq_mutex)` /
-`mutex_unlock(&cpufreq_mutex)` on every iteration.
+So PID 1 dies between the `policy->cur/min/max` assignment and
+`cpufreq_unlock()` in `_mt_cpufreq_init()`.  The remaining calls there are:
 
-The very next thing the late_initcall does after the second
-`_mt_cpufreq_get_cpu_level()` print is `cpufreq_lock(flags)` in
-`_mt_cpufreq_init()` — i.e. `mutex_lock(&cpufreq_mutex)`.  PID 1 loses the
-race against the spinning thread, sleeps on the mutex, the spinner steals it
-back, and the boot never advances; the watchdog resets the phone ~10 s later
-(which is why the console just stops without an oops, and why the last
-`dc_trim_thread` prints appear a few ms after the cpufreq ones).
+1. the CCI block (`_mt_cpufreq_sync_opp_tbl_idx(&cpu_dvfs[MT_CPU_DVFS_CCI])`
+   -> `get_cur_phy_freq()` reading CCIPLL_CON1 / CKDIV1_CCI_CFG),
+2. `cpuhvfs_set_cluster_on_off()` -> `dvfs_to_spm2_command()`
+   -> `sspm_ipi_send_sync(IPI_ID_CPU_DVFS, IPI_OPT_POLLING, ...)`.
 
-Fix: do not start `ipi_cpu_dvfs_rtask` when no CPU_DVFS IPI receiver is
-compiled in — the thread has nothing to receive in that configuration.
-`cpuhvfs_set_cluster_on_off()` is already a no-op in the same configuration,
-so behaviour is unchanged apart from the removed busy loop.
+The previous hypothesis (that `USE_SSPM_VER_V1` is undefined and
+`ipi_cpu_dvfs_rtask` spins) was wrong: `src/Makefile` includes
+`mach/mt6768/Makefile`, which adds `-DUSE_SSPM_VER_V1` to `ccflags-y`, so
+the v1 SSPM code *is* compiled and the thread does block in
+`sspm_ipi_recv_wait()`.  That change was a no-op and is reverted.
 
-Diagnostics added for this round (temporary, remove once the port boots):
+Why a silent reset: the polling loop in `sspm_ipi_send_sync()` runs under
+`spin_lock_irqsave()`, so CPU 6 (where PID 1 runs) never schedules the
+`wdtk-6` watchdog kicker thread -> the watchdog resets the phone ~10 s later
+with no oops in the log.
 
-- `drivers/misc/kg8_bootdiag.c`: a delayed work dumps PID 1's stack
-  (`sched_show_task`) every 1.3 s while `system_state < SYSTEM_RUNNING`, so a
-  remaining silent hang shows where PID 1 is stuck instead of needing another
-  guess.  It prints one line and stops once userspace is reached.
-- `KG8CPUF:` checkpoints in `mtk_cpufreq_main.c` (`pdrv_init`, `probe`,
-  `_mt_cpufreq_init`) and `drivers/cpufreq/cpufreq.c` (`cpufreq_online`).
+Instrumentation added for the next boot:
+
+- `KG8CPUF` prints around the CCI sync, the turbo check and
+  `cpuhvfs_set_cluster_on_off`, inside `_sync_opp_tbl_idx()` (PLL address,
+  computed frequency), inside `dvfs_to_spm2_command()` and around the
+  `sspm_ipi_send_sync()` polling loop (`KG8IPI:`).
+- `KG8CPUF: probe sspm_ipi_inited=...` before `cpuhvfs_set_init_sta()`.
+- `kg8_bootdiag.c` is now a `device_initcall` (it was a `late_initcall`
+  after the hanging one, so it never ran) and queues its delayed work on
+  CPU 0, dumping PID 1's stack every 0.9 s until userspace starts.

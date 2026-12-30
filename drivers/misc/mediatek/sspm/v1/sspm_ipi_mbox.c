@@ -649,6 +649,9 @@ int sspm_ipi_send_sync(int mid, int opts, void *buffer, int slot,
 
 	/* get the predefined pin info from mid */
 	pin = &(send_pintable[mid]);
+	if (mid == 1)
+		pr_notice("KG8IPI: sync mid=%d opts=%d slot=%d retslot=%d inited=%d\n",
+			  mid, opts, slot, retslot, sspm_ipi_inited);
 	if ((slot > pin->size) || (retslot > pin->size))
 		return IPI_NO_MEMORY;
 
@@ -687,6 +690,9 @@ int sspm_ipi_send_sync(int mid, int opts, void *buffer, int slot,
 	atomic_set(&lock_ack[mid], 0);
 	/* send IPI data to SSPM */
 	ret = sspm_mbox_send(mbno, pin->slot, mid - mbox->start, buffer, slot);
+	if (mid == 1)
+		pr_notice("KG8IPI: mbox_send ret=%d mbox=%d slot=%d\n",
+			  ret, mbno, pin->slot);
 	if (ret != 0) {
 #ifdef IPI_MONITOR
 		ipimon[mid].seqno--;
@@ -708,6 +714,8 @@ int sspm_ipi_send_sync(int mid, int opts, void *buffer, int slot,
 	if (opts&IPI_OPT_POLLING) { /* POLLING mode */
 		int retries = 2000000;
 
+		if (mid == 1)
+			pr_notice("KG8IPI: polling start\n");
 		while (retries-- > 0) {
 			ret = sspm_mbox_polling(mbno, mid - mbox->start,
 					pin->slot, retbuf, retslot, 2000);
@@ -725,6 +733,9 @@ int sspm_ipi_send_sync(int mid, int opts, void *buffer, int slot,
 			}
 			udelay(1);
 		}
+		if (mid == 1)
+			pr_notice("KG8IPI: polling end ret=%d retries=%d ack=%d\n",
+				  ret, retries, atomic_read(&lock_ack[mid]));
 		atomic_set(&lock_ack[mid], 0);
 
 		if (retries == 0) /* polling mode timeout */

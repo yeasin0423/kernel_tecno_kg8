@@ -16,9 +16,9 @@
 #include <linux/sched/debug.h>
 #include <linux/pid.h>
 
-#define KG8_DIAG_TICKS		6
-#define KG8_DIAG_FIRST_MS	800
-#define KG8_DIAG_STEP_MS	1300
+#define KG8_DIAG_TICKS		12
+#define KG8_DIAG_FIRST_MS	600
+#define KG8_DIAG_STEP_MS	900
 
 static struct delayed_work kg8_diag_work;
 static int kg8_diag_tick;
@@ -49,14 +49,16 @@ static void kg8_diag_fn(struct work_struct *work)
 	kg8_diag_dump();
 
 	if (kg8_diag_tick < KG8_DIAG_TICKS)
-		schedule_delayed_work(&kg8_diag_work,
+		queue_delayed_work_on(0, system_wq, &kg8_diag_work,
 				      msecs_to_jiffies(KG8_DIAG_STEP_MS));
 }
 
 static int __init kg8_bootdiag_init(void)
 {
 	INIT_DELAYED_WORK(&kg8_diag_work, kg8_diag_fn);
-	schedule_delayed_work(&kg8_diag_work, msecs_to_jiffies(KG8_DIAG_FIRST_MS));
+	/* device_initcall so this runs before the late_initcall that hangs */
+	queue_delayed_work_on(0, system_wq, &kg8_diag_work,
+			      msecs_to_jiffies(KG8_DIAG_FIRST_MS));
 	return 0;
 }
-late_initcall(kg8_bootdiag_init);
+device_initcall(kg8_bootdiag_init);

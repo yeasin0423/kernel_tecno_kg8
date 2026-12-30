@@ -732,7 +732,7 @@ int dvfs_to_spm2_command(u32 cmd, struct cdvfs_data *cdvfs_d)
 	int ack_data = 0;
 	unsigned int ret = 0;
 
-	/* cpufreq_ver("#@# %s(%d) cmd %x\n", __func__, __LINE__, cmd); */
+		pr_notice("KG8CPUF: spm2 cmd=%u\n", cmd);
 	switch (cmd) {
 	case IPI_DVFS_INIT_PTBL:
 		cdvfs_d->cmd = cmd;
@@ -781,6 +781,7 @@ int dvfs_to_spm2_command(u32 cmd, struct cdvfs_data *cdvfs_d)
 		aee_record_cpu_dvfs_cb(6);
 		ret = sspm_ipi_send_sync_new(IPI_ID_CPU_DVFS, IPI_OPT_POLLING,
 		cdvfs_d, len, &ack_data, 1);
+		pr_notice("KG8CPUF: spm2 set_cluster ret=%u ack=%d\n", ret, ack_data);
 		aee_record_cpu_dvfs_cb(7);
 		if (ret != 0) {
 			tag_pr_notice
@@ -1952,24 +1953,8 @@ int cpuhvfs_module_init(void)
 
 	/* SW Governor Report */
 	spin_lock_init(&cpudvfs_lock);
-#if defined(CONFIG_MTK_TINYSYS_MCUPM_SUPPORT) || \
-	(defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && \
-	 (defined(USE_SSPM_VER_V2) || defined(USE_SSPM_VER_V1)))
 	Ripi_cpu_dvfs_task = kthread_run(Ripi_cpu_dvfs_thread, NULL,
 						"ipi_cpu_dvfs_rtask");
-#else
-	/*
-	 * KG8: with neither MCUPM nor the SSPM v1/v2 IPI receiver compiled in,
-	 * Ripi_cpu_dvfs_thread() has no blocking call in its loop at all: it
-	 * spins at 100% and takes cpufreq_mutex on every iteration.  That
-	 * starves the late_initcall which is about to call cpufreq_lock() in
-	 * _mt_cpufreq_init() (the boot log stops right after the
-	 * "_mt_cpufreq_get_cpu_level" print and the watchdog resets the
-	 * phone).  There is nothing the thread could ever receive in this
-	 * configuration, so do not start it.
-	 */
-	tag_pr_notice("cpuhvfs: no CPU_DVFS IPI receiver compiled in, not starting ipi_cpu_dvfs_rtask\n");
-#endif
 
 	return 0;
 }

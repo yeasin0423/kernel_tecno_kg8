@@ -1015,7 +1015,12 @@ static int _sync_opp_tbl_idx(struct mt_cpu_dvfs *p)
 	int i;
 	struct pll_ctrl_t *pll_p = id_to_pll_ctrl(p->Pll_id);
 
+	pr_notice("KG8CPUF: sync_opp %s start pll=%d addr=%lx div=%lx\n",
+		  p->name, p->Pll_id, (unsigned long)pll_p->armpll_addr,
+		  (unsigned long)pll_p->armpll_div_addr);
 	freq = pll_p->pll_ops->get_cur_freq(pll_p);
+	pr_notice("KG8CPUF: sync_opp %s freq=%u nr=%d\n",
+		  p->name, freq, p->nr_opp_tbl);
 
 	for (i = p->nr_opp_tbl - 1; i >= 0; i--) {
 		if (freq <= cpu_dvfs_get_freq_by_idx(p, i))
@@ -1251,6 +1256,8 @@ static int _mt_cpufreq_target(struct cpufreq_policy *policy,
 int cci_is_inited;
 #endif
 int turbo_is_inited;
+extern int sspm_ipi_is_inited(void);
+
 static int _mt_cpufreq_init(struct cpufreq_policy *policy)
 {
 	int ret = -EINVAL;
@@ -1321,6 +1328,8 @@ static int _mt_cpufreq_init(struct cpufreq_policy *policy)
 		pr_notice("KG8CPUF: init cur=%u min=%u max=%u\n",
 			  policy->cur, policy->min, policy->max);
 
+		pr_notice("KG8CPUF: init turbo_flag=%d cci_is_inited=%d\n",
+			  turbo_flag, cci_is_inited);
 		if (turbo_flag && !turbo_is_inited) {
 			turbo_is_inited = mt_cpufreq_turbo_config(id,
 						cpu_dvfs_get_max_freq(p),
@@ -1330,6 +1339,7 @@ static int _mt_cpufreq_init(struct cpufreq_policy *policy)
 #ifndef ONE_CLUSTER
 		/* Sync cci */
 		if (cci_is_inited == 0) {
+			pr_notice("KG8CPUF: init cci enter\n");
 			p_cci = id_to_cpu_dvfs(MT_CPU_DVFS_CCI);
 
 			/* init cci freq idx */
@@ -1343,16 +1353,20 @@ static int _mt_cpufreq_init(struct cpufreq_policy *policy)
 			p_cci->mt_policy = NULL;
 			p_cci->armpll_is_available = 1;
 			cci_is_inited = 1;
+			pr_notice("KG8CPUF: init cci done\n");
 		}
 #endif
 
 #ifdef CONFIG_HYBRID_CPU_DVFS
+		pr_notice("KG8CPUF: init set_cluster_on_off cpu=%u\n",
+			  p->cpu_id);
 #ifdef SINGLE_CLUSTER
 		cpuhvfs_set_cluster_on_off(cpufreq_get_cluster_id(p->cpu_id),
 				1);
 #else
 		cpuhvfs_set_cluster_on_off(arch_get_cluster_id(p->cpu_id), 1);
 #endif
+		pr_notice("KG8CPUF: init set_cluster_on_off done\n");
 #endif
 		pr_notice("KG8CPUF: init unlock\n");
 		cpufreq_unlock(flags);
@@ -1691,7 +1705,10 @@ static int _mt_cpufreq_pdrv_probe(struct platform_device *pdev)
 	cpuhvfs_set_init_volt();
 #endif
 	/* For SSPM/MCUPM probe */
+	pr_notice("KG8CPUF: probe sspm_ipi_inited=%d\n",
+		  sspm_ipi_is_inited());
 	cpuhvfs_set_init_sta();
+	pr_notice("KG8CPUF: probe set_init_sta done\n");
 	/* Default disable schedule assist DVFS */
 	cpuhvfs_set_sched_dvfs_disable(1);
 #endif
