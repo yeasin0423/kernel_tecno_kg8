@@ -2877,6 +2877,7 @@ void device_shutdown(void)
 
 	kg8_trace_stage(KG8_TR_DEVSHUT_ENTER);
 	pr_err("kg8_tr: device_shutdown enter\n");
+	kg8_trace_begin_shutdown_wait();
 	wait_for_device_probe();
 	kg8_trace_stage(KG8_TR_DEVSHUT_PROBED);
 	pr_err("kg8_tr: wait_for_device_probe done\n");

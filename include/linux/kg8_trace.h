@@ -65,6 +65,13 @@ enum kg8_trace_stage {
 	KG8_TR_DEVSHUT_POST_DEV_LOCK = 0x22,
 	KG8_TR_DEVSHUT_POST_PM_BARRIER = 0x23,
 	KG8_TR_DEVSHUT_ITER_DONE = 0x24,
+	/* Stages inside wait_for_device_probe() (drivers/base/dd.c). */
+	KG8_TR_WAIT_PROBE_ENTER = 0x30,
+	KG8_TR_WAIT_PROBE_FLUSHED = 0x31,
+	KG8_TR_WAIT_PROBE_PROBING = 0x32,
+	KG8_TR_WAIT_PROBE_COUNT0 = 0x33,
+	KG8_TR_WAIT_PROBE_ASYNC_DONE = 0x34,
+	KG8_TR_DEFERRED_WORK = 0x35,
 };
 
 /*
@@ -86,11 +93,14 @@ void kg8_trace_stage(u8 stage);
 void kg8_trace_dev(u8 hash);
 u8 kg8_trace_get_stage(void);
 u8 kg8_trace_get_dev(void);
+/* drivers/base/dd.c: start logging the shutdown probe wait. */
+void kg8_trace_begin_shutdown_wait(void);
 #else
 static inline void kg8_trace_stage(u8 stage) { }
 static inline void kg8_trace_dev(u8 hash) { }
 static inline u8 kg8_trace_get_stage(void) { return 0; }
 static inline u8 kg8_trace_get_dev(void) { return 0; }
+static inline void kg8_trace_begin_shutdown_wait(void) { }
 #endif
 
 /* drivers/base/core.c: shutdown-capable devices in device_shutdown() order. */

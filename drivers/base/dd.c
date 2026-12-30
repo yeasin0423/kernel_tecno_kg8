@@ -27,9 +27,36 @@
 #include <linux/async.h>
 #include <linux/pm_runtime.h>
 #include <linux/pinctrl/devinfo.h>
+#include <linux/kg8_trace.h>
+#include <linux/string.h>
 
 #include "base.h"
 #include "power/power.h"
+
+/*
+ * KG8 shutdown diagnostic: when device_shutdown() reaches
+ * wait_for_device_probe(), log which device is being probed and how far the
+ * wait got, so a stuck probe is named in the kernel log and in the RTC trace.
+ */
+#ifdef CONFIG_MT6358_MISC
+static bool kg8_shutdown_wait;
+static char kg8_probe_name[48];
+static u8 kg8_probe_hash;
+static int kg8_dw_runs;
+
+void kg8_trace_begin_shutdown_wait(void)
+{
+	kg8_shutdown_wait = true;
+}
+
+static void kg8_probe_begin(struct device *dev)
+{
+	strlcpy(kg8_probe_name, dev_name(dev), sizeof(kg8_probe_name));
+	kg8_probe_hash = kg8_dev_hash(dev_name(dev));
+}
+#else
+static inline void kg8_probe_begin(struct device *dev) { }
+#endif
 
 /*
  * Deferred Probe infrastructure.
@@ -90,6 +117,15 @@ static void deferred_probe_work_func(struct work_struct *work)
 {
 	struct device *dev;
 	struct device_private *private;
+#ifdef CONFIG_MT6358_MISC
+	bool kg8_dbg = false;
+
+	if (kg8_shutdown_wait && kg8_dw_runs < 20) {
+		kg8_dw_runs++;
+		kg8_dbg = true;
+		pr_err("kg8_tr: deferred_probe_work run #%d start\n", kg8_dw_runs);
+	}
+#endif
 	/*
 	 * This block processes every device in the deferred 'active' list.
 	 * Each device is removed from the active list and passed to
@@ -138,6 +174,10 @@ static void deferred_probe_work_func(struct work_struct *work)
 		put_device(dev);
 	}
 	mutex_unlock(&deferred_probe_mutex);
+#ifdef CONFIG_MT6358_MISC
+	if (kg8_dbg)
+		pr_err("kg8_tr: deferred_probe_work run #%d done\n", kg8_dw_runs);
+#endif
 }
 static DECLARE_WORK(deferred_probe_work, deferred_probe_work_func);
 
@@ -382,6 +422,14 @@ static int really_probe(struct device *dev, struct device_driver *drv)
 		return ret;
 
 	atomic_inc(&probe_count);
+#ifdef CONFIG_MT6358_MISC
+	if (kg8_shutdown_wait) {
+		kg8_probe_begin(dev);
+		pr_err("kg8_tr: really_probe enter %s (hash 0x%02x, probe_count=%d)\n",
+		       kg8_probe_name, kg8_probe_hash,
+		       atomic_read(&probe_count));
+	}
+#endif
 	pr_debug("bus: '%s': %s: probing driver %s with device %s\n",
 		 drv->bus->name, __func__, drv->name, dev_name(dev));
 	if (!list_empty(&dev->devres_head)) {
@@ -500,6 +548,11 @@ pinctrl_bind_failed:
 	 */
 	ret = 0;
 done:
+#ifdef CONFIG_MT6358_MISC
+	if (kg8_shutdown_wait)
+		pr_err("kg8_tr: really_probe exit %s (hash 0x%02x)\n",
+		       kg8_probe_name, kg8_probe_hash);
+#endif
 	atomic_dec(&probe_count);
 	wake_up(&probe_waitqueue);
 	return ret;
@@ -526,6 +579,36 @@ int driver_probe_done(void)
  */
 void wait_for_device_probe(void)
 {
+#ifdef CONFIG_MT6358_MISC
+	if (kg8_shutdown_wait) {
+		kg8_trace_stage(KG8_TR_WAIT_PROBE_ENTER);
+		pr_err("kg8_tr: wait_for_device_probe enter probe_count=%d\n",
+		       atomic_read(&probe_count));
+		/* wait for the deferred probe workqueue to finish */
+		flush_work(&deferred_probe_work);
+		kg8_trace_stage(KG8_TR_WAIT_PROBE_FLUSHED);
+		pr_err("kg8_tr: deferred_probe_work flushed probe_count=%d\n",
+		       atomic_read(&probe_count));
+
+		/* wait for the known devices to complete their probing */
+		while (atomic_read(&probe_count) != 0) {
+			kg8_trace_stage(KG8_TR_WAIT_PROBE_PROBING);
+			kg8_trace_dev(kg8_probe_hash);
+			pr_err("kg8_tr: waiting probe_count=%d probing='%s' hash=0x%02x\n",
+			       atomic_read(&probe_count), kg8_probe_name,
+			       kg8_probe_hash);
+			wait_event_timeout(probe_waitqueue,
+					   atomic_read(&probe_count) == 0,
+					   3 * HZ);
+		}
+		kg8_trace_stage(KG8_TR_WAIT_PROBE_COUNT0);
+		pr_err("kg8_tr: probe_count 0, async_synchronize_full\n");
+		async_synchronize_full();
+		kg8_trace_stage(KG8_TR_WAIT_PROBE_ASYNC_DONE);
+		pr_err("kg8_tr: async_synchronize_full done\n");
+		return;
+	}
+#endif
 	/* wait for the deferred probe workqueue to finish */
 	flush_work(&deferred_probe_work);
 
@@ -671,6 +754,13 @@ static void __device_attach_async_helper(void *_dev, async_cookie_t cookie)
 		.want_async	= true,
 	};
 
+#ifdef CONFIG_MT6358_MISC
+	if (kg8_shutdown_wait) {
+		kg8_probe_begin(dev);
+		pr_err("kg8_tr: async attach enter %s (hash 0x%02x)\n",
+		       kg8_probe_name, kg8_probe_hash);
+	}
+#endif
 	device_lock(dev);
 
 	if (dev->parent)
@@ -686,6 +776,11 @@ static void __device_attach_async_helper(void *_dev, async_cookie_t cookie)
 
 	device_unlock(dev);
 
+#ifdef CONFIG_MT6358_MISC
+	if (kg8_shutdown_wait)
+		pr_err("kg8_tr: async attach exit %s (hash 0x%02x)\n",
+		       kg8_probe_name, kg8_probe_hash);
+#endif
 	put_device(dev);
 }
 

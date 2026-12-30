@@ -603,7 +603,12 @@ disable, 0x15..0x1a poweroff path, 0x1d in a device shutdown callback,
 `device_shutdown()` loop: pre-lock, post-parent-lock, post-device-lock,
 post-`pm_runtime_barrier()`, end-of-iteration (0x20..0x24 are recorded for
 devices after the 90th shutdown-capable one, 0x20 is recorded for every
-device).
+device).  0x30..0x34 are stages inside `wait_for_device_probe()`: 0x30
+entered, 0x31 `deferred_probe_work` flushed, 0x32 waiting for `probe_count`
+to reach 0, 0x33 `async_synchronize_full()` started, 0x34 it returned; 0x35 is
+the deferred-probe work function running.  While waiting for `probe_count`,
+the name and hash of the device being probed are logged and the hash is
+written to `RTC_AL_DOM[15:8]`.
 
 In addition, once the shutdown loop has passed 85 shutdown-capable devices,
 every phase is printed with `pr_err("kg8_tr: [%d] %s stage=0x%02x\n")` so the
