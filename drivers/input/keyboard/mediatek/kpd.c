@@ -75,6 +75,8 @@ struct vol_info {
 	struct device *dev;
 	struct platform_device *pdev;
 	bool homekey_as_vol_up;
+	/* DTB describes the OPPO-style separate volume-key EINTs */
+	bool oppo_eint;
 }vol_key_info;
 
 //Add for volume_down debounce
@@ -1043,49 +1045,70 @@ static int kpd_pdrv_probe(struct platform_device *pdev)
 		vol_key_info.homekey_as_vol_up = false;
 	}
 
-	if (!vol_key_info.homekey_as_vol_up) {  // means not home key as volume up, defined on dws
-		err = kpd_request_named_gpio(kpd_oppo, "keypad,volume-up",
-				&vol_key_info.vol_up_gpio);
+	/*
+	 * KG8 bring-up: the OPPO/Realme volume-key EINT path needs
+	 * "keypad,volume-up" / "keypad,volume-down" GPIOs plus the
+	 * "mediatek, VOLUME_UP-eint"/"VOLUME_DOWN-eint" nodes and the
+	 * "volume_up_as_int"/"volume_down_as_int" pinctrl states.  The KG8 DTB
+	 * has none of them: its volume keys are ordinary keypad-matrix keys
+	 * (mediatek,kpd-hw-init-map maps hw keycode 0 -> KEY_VOLUMEUP and
+	 * 1 -> KEY_VOLUMEDOWN).  Only use the EINT path when the DTB actually
+	 * describes it, otherwise leave the keypad scan running and let the
+	 * standard matrix handler report the keys.
+	 */
+	vol_key_info.oppo_eint =
+		of_get_named_gpio(dev->of_node, "keypad,volume-up", 0) >= 0 &&
+		of_get_named_gpio(dev->of_node, "keypad,volume-down", 0) >= 0 &&
+		of_find_compatible_node(NULL, NULL, "mediatek, VOLUME_UP-eint") &&
+		of_find_compatible_node(NULL, NULL, "mediatek, VOLUME_DOWN-eint");
 
+	if (vol_key_info.oppo_eint) {
+		if (!vol_key_info.homekey_as_vol_up) {  // means not home key as volume up, defined on dws
+			err = kpd_request_named_gpio(kpd_oppo, "keypad,volume-up",
+					&vol_key_info.vol_up_gpio);
+
+			if (err) {
+				pr_err("%s lfc request keypad,volume-up fail\n", __func__);
+				return -1;
+			}
+			err = gpio_direction_input(vol_key_info.vol_up_gpio);
+
+			if (err < 0) {
+				dev_err(&kpd_oppo->pdev->dev,
+					"gpio_direction_input failed for vol_up INT.\n");
+				return -1;
+			}
+		}
+
+		err = kpd_request_named_gpio(kpd_oppo, "keypad,volume-down",
+				&vol_key_info.vol_down_gpio);
 		if (err) {
-			pr_err("%s lfc request keypad,volume-up fail\n", __func__);
+			pr_err("%s request keypad,volume-down fail\n", __func__);
 			return -1;
 		}
-		err = gpio_direction_input(vol_key_info.vol_up_gpio);
+		err = gpio_direction_input(vol_key_info.vol_down_gpio);
 
 		if (err < 0) {
 			dev_err(&kpd_oppo->pdev->dev,
-				"gpio_direction_input failed for vol_up INT.\n");
+				"gpio_direction_input failed for vol_down INT.\n");
 			return -1;
 		}
+
+		if (init_custom_gpio_state(pdev) < 0) {
+			pr_err("init gpio state failed\n");
+			return -1;
+		}
+
+		//disable keypad scan function
+		kpd_wakeup_src_setting(0);
+
+		//enable_irq(vol_key_info.vol_up_irq);
+		vol_key_info.vol_up_irq_enabled = 1;
+		//enable_irq(vol_key_info.vol_down_irq);
+		vol_key_info.vol_down_irq_enabled = 1;
+	} else {
+		kpd_info("no OPPO volume-key eint in DT, using keypad matrix map\n");
 	}
-
-	err = kpd_request_named_gpio(kpd_oppo, "keypad,volume-down",
-			&vol_key_info.vol_down_gpio);
-	if (err) {
-		pr_err("%s request keypad,volume-down fail\n", __func__);
-		return -1;
-	}
-	err = gpio_direction_input(vol_key_info.vol_down_gpio);
-
-	if (err < 0) {
-		dev_err(&kpd_oppo->pdev->dev,
-			"gpio_direction_input failed for vol_down INT.\n");
-		return -1;
-	}
-
-	if (init_custom_gpio_state(pdev) < 0) {
-		pr_err("init gpio state failed\n");
-		return -1;
-	}
-
-	//disable keypad scan function
-	kpd_wakeup_src_setting(0);
-
-	//enable_irq(vol_key_info.vol_up_irq);
-	vol_key_info.vol_up_irq_enabled = 1;
-	//enable_irq(vol_key_info.vol_down_irq);
-	vol_key_info.vol_down_irq_enabled = 1;
 
 	__set_bit(KEY_VOLUMEDOWN, kpd_input_dev->keybit);
 	__set_bit(KEY_VOLUMEUP, kpd_input_dev->keybit);
@@ -1119,7 +1142,8 @@ static int kpd_pdrv_suspend(struct platform_device *pdev, pm_message_t state)
 	}
 #endif
 //#endif /*OPLUS_FEATURE_TP_BASIC*/
-	enable_irq_wake(vol_key_info.vol_down_irq);
+	if (vol_key_info.oppo_eint)
+		enable_irq_wake(vol_key_info.vol_down_irq);
 
 	kpd_print("suspend!! (%d)\n", kpd_suspend);
 	return 0;
@@ -1141,7 +1165,8 @@ static int kpd_pdrv_resume(struct platform_device *pdev)
 	}
 #endif
 //#endif /*OPLUS_FEATURE_TP_BASIC*/
-	disable_irq_wake(vol_key_info.vol_down_irq);
+	if (vol_key_info.oppo_eint)
+		disable_irq_wake(vol_key_info.vol_down_irq);
 
 	kpd_print("resume!! (%d)\n", kpd_suspend);
 	return 0;
