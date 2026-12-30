@@ -164,13 +164,25 @@ int sspm_reserve_memory_init(struct platform_device *pdev)
 		pr_info("[SSPM] sspm_mem_key not in DT, using reserved memory node\n");
 
 	/* Set reserved memory table */
-	sspm_mem_num = of_property_count_u32_elems(
-				pdev->dev.of_node,
-				"sspm_mem_tbl")
-				/ MEMORY_TBL_ELEM_NUM;
-	if (sspm_mem_num <= 0) {
-		pr_info("[SSPM] SSPM_mem_tbl not found\n");
-		sspm_mem_num = 0;
+	{
+		/*
+		 * of_property_count_u32_elems() returns a negative errno when
+		 * the property is missing; the old code stored it in an
+		 * unsigned int so the "<= 0" check never fired and the loop
+		 * then failed with "Cannot get memory index(0)".
+		 * KG8's DTB has no sspm_mem_tbl (its newer sspm driver uses
+		 * the built-in layout only), so treat it as optional.
+		 */
+		int tbl_cnt = of_property_count_u32_elems(
+					pdev->dev.of_node, "sspm_mem_tbl");
+
+		if (tbl_cnt <= 0) {
+			pr_info("[SSPM] SSPM_mem_tbl not in DT, using built-in layout\n");
+			sspm_mem_num = 0;
+		} else {
+			sspm_mem_num = (unsigned int)tbl_cnt /
+					MEMORY_TBL_ELEM_NUM;
+		}
 	}
 	for (i = 0; i < sspm_mem_num; i++) {
 		ret = of_property_read_u32_index(pdev->dev.of_node,

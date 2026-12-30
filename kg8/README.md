@@ -219,3 +219,37 @@ address 0.
 
 Fix: treat `sspm_mem_key` as optional, and make `upower_get_tbl_ref()` skip the
 clear/IPI when the reserved memory virt address is 0 instead of faulting.
+
+## Bootloop #2: sspm v1 `sspm_mem_tbl` unsigned bug (fixed)
+
+Second CI kernel bootlooped again, but the panic moved: the earlier
+`upower_get_tbl_ref` NULL deref was gone (that guard worked). The new log
+shows sspm probe still failing, now for a different reason:
+
+```
+SSPM is ready to service IPI
+[SSPM] sspm_mem_key not in DT, using reserved memory node
+Cannot get memory index(0)
+[SSPM] Reserved Memory Failed
+sspm: probe of 10440000.sspm failed with error -1
+...
+Unable to handle kernel paging request at ffffff80088a5004
+pc : sspm_mbox_send+0x98/0x1a4
+Call trace: sspm_ipi_send_sync -> mt_fh_hal_default_conf ->
+            mt_freqhopping_drv_init -> do_one_initcall
+```
+
+Root cause: `sspm_mem_num` is `unsigned int`, but
+`of_property_count_u32_elems()` returns `-EINVAL` when the property is
+missing, so `-22 / 2 = -11` became `0xFFFFFFF5`, the `<= 0` guard never
+fired and the loop immediately failed with "Cannot get memory index(0)".
+KG8's DTB has no `sspm_mem_tbl` at all (stock sspm v2 only uses the built-in
+layout), and no `sspm_share_buffer_supported` either.
+
+Because probe failed after `sspm_ipi_init()`, devm tore down the mbox
+ioremap while `sspmmbox[]` still held the stale pointers; the later
+freqhopping initcall sent an IPI and read the unmapped mbox control
+register (`pte=0`) -> oops -> panic -> bootloop.
+
+Fix: use a signed `int` for the property count and treat a missing
+`sspm_mem_tbl` as "use built-in layout".
