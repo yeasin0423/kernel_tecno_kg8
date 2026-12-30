@@ -473,3 +473,31 @@ truncated the returned `struct platform_device *` to 32 bits (`cbz w0` /
 `add x0, x0, #0x10`.  The object file was also compiled with
 `-Werror=implicit-function-declaration` to make sure no other call in the
 driver relies on an implicit prototype.
+
+## Bring-up #8: touch probe aborted with -EPROBE_DEFER (gpio base offset)
+
+After the bootloop fix the phone booted and the keys worked, but touch was
+still dead.  `dmesg` could not be used for diagnosis: a userspace `receiver`
+process floods the kernel ring buffer through the VCU driver (~2 MB/s), so
+every boot message is rotated out before `adb` is up.  `/proc/interrupts`
+showed no touch EINT line and `spi2` had only a handful of IRQs, meaning
+probe ran, talked to the chip and then failed before/at the IRQ request.
+
+The remaining `nvt_gpio_config` error was `-517` on `gpio_request_one(1)`.
+The MT6768 pinctrl registers its gpiochip with `chip->base = -1`, so gpiolib
+assigns a dynamic base (`ARCH_NR_GPIOS - npins` = 326) instead of 0.  The
+driver used the raw pin number from the `mediatek,touch` pinctrl state
+(`pinmux = <0x100>` -> pin 1), which resolved to another gpiochip (the PMIC
+one at base 0); `gpiochip_generic_request` then failed with `-EPROBE_DEFER`
+and `gpio_to_irq(1)` returned an invalid IRQ, aborting the probe right after
+`input_register_device()`.
+
+Changes:
+* `kg8_pinctrl_gpio_base()` looks up the `mediatek,mt6768-pinctrl` gpiochip
+  with `gpiochip_find()` and offsets the KG8 EINT pin by its base.
+* `/proc/kg8_touch` (0444) exposes a small in-memory log of the probe
+  milestones: pinctrl state selection, raw chip-id bytes from
+  `nvt_ts_check_chip_ver_trim()`, fw info, `gpio_to_irq()` and
+  `request_threaded_irq()` results.  It survives the dmesg flood, so
+  `adb shell "su -c 'cat /proc/kg8_touch'"` is enough to debug the next
+  boot.

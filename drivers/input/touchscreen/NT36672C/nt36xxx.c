@@ -26,6 +26,9 @@
 #include <linux/of_irq.h>
 #include <linux/of_platform.h>
 #include <linux/pinctrl/consumer.h>
+#include <linux/gpio/driver.h>
+#include <linux/seq_file.h>
+#include <linux/string.h>
 
 #if defined(CONFIG_FB)
 #ifdef CONFIG_DRM_MSM
@@ -59,6 +62,78 @@ char novatek_firmware[25];
 /* For SPI mode */
 static struct pinctrl *nt36672_pinctrl;
 static struct pinctrl_state *nt36672_spi_mode_default;
+
+/*
+ * KG8 bring-up: the Android userspace spams the kernel ring buffer (~2 MB/s
+ * from the "receiver" process), so the early boot messages of this driver are
+ * rotated out long before adb is up.  Keep a tiny copy of the probe
+ * milestones in memory and expose it read-only as /proc/kg8_touch.
+ */
+static char kg8_touch_log[4096];
+
+static void kg8_log(const char *fmt, ...)
+{
+	va_list args;
+	size_t len = strlen(kg8_touch_log);
+
+	if (len >= sizeof(kg8_touch_log) - 1)
+		return;
+	va_start(args, fmt);
+	vsnprintf(kg8_touch_log + len, sizeof(kg8_touch_log) - len, fmt, args);
+	va_end(args);
+}
+
+static int kg8_touch_log_show(struct seq_file *m, void *v)
+{
+	seq_printf(m, "%s", kg8_touch_log);
+	return 0;
+}
+
+static int kg8_touch_log_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, kg8_touch_log_show, NULL);
+}
+
+static const struct file_operations kg8_touch_log_fops = {
+	.owner		= THIS_MODULE,
+	.open		= kg8_touch_log_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= single_release,
+};
+
+static void kg8_touch_log_init(void)
+{
+	if (!proc_create("kg8_touch", 0444, NULL, &kg8_touch_log_fops))
+		pr_err("kg8_touch: failed to create /proc/kg8_touch\n");
+}
+
+static int kg8_gpiochip_match(struct gpio_chip *chip, void *data)
+{
+	return chip->of_node == data;
+}
+
+/*
+ * The MT6768 pinctrl registers its gpiochip with base = -1, so gpiolib picks
+ * a dynamic base (ARCH_NR_GPIOS - npins, i.e. 326 on this kernel) instead of
+ * 0.  Raw pin numbers from the pinctrl states must be offset by that base
+ * before they can be used with gpio_request_one()/gpio_to_irq().
+ */
+static int kg8_pinctrl_gpio_base(void)
+{
+	struct device_node *np;
+	struct gpio_chip *chip;
+	int base = -1;
+
+	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6768-pinctrl");
+	if (!np)
+		return -1;
+	chip = gpiochip_find(np, kg8_gpiochip_match);
+	if (chip)
+		base = chip->base;
+	of_node_put(np);
+	return base;
+}
 
 #if defined(CONFIG_FB)
 #ifdef _MSM_DRM_NOTIFY_H_
@@ -1013,8 +1088,17 @@ static int32_t nvt_parse_dt(struct device *dev)
 	 * state_eint_as_int pinctrl state (pinmux 0x100 -> GPIO 1).
 	 */
 	if (ts->irq_gpio < 0) {
-		ts->irq_gpio = 1;
-		NVT_LOG("novatek,irq-gpio missing, using KG8 GPIO %d\n", ts->irq_gpio);
+		int base = kg8_pinctrl_gpio_base();
+
+		if (base < 0) {
+			kg8_log("pinctrl gpiochip not found, assuming base 0\n");
+			base = 0;
+		}
+		ts->irq_gpio = base + 1;
+		NVT_LOG("novatek,irq-gpio missing, using KG8 GPIO %d (base %d + pin 1)\n",
+			ts->irq_gpio, base);
+		kg8_log("irq_gpio=%d (pinctrl gpio base %d + pin 1)\n",
+			ts->irq_gpio, base);
 	} else {
 		NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
 	}
@@ -1433,6 +1517,8 @@ static int8_t nvt_ts_check_chip_ver_trim(void)
 		buf[5] = 0x00;
 		buf[6] = 0x00;
 		CTP_SPI_READ(ts->client, buf, 7);
+		kg8_log("chip id try %d: %02X %02X %02X %02X %02X %02X\n",
+			6 - retry, buf[1], buf[2], buf[3], buf[4], buf[5], buf[6]);
 		NVT_LOG
 		    ("buf[1]=0x%02X, buf[2]=0x%02X, buf[3]=0x%02X, buf[4]=0x%02X, buf[5]=0x%02X, buf[6]=0x%02X\n",
 		     buf[1], buf[2], buf[3], buf[4], buf[5], buf[6]);
@@ -1511,41 +1597,53 @@ return:
  * EINT is GPIO 1 (state_eint_as_int).  If the node or a state is missing we
  * just continue: the bootloader may have left the pins muxed already.
  */
+static void kg8_select_pinctrl_state(struct pinctrl *p, const char *name)
+{
+	struct pinctrl_state *s;
+	int ret;
+
+	s = pinctrl_lookup_state(p, name);
+	if (IS_ERR(s)) {
+		kg8_log("pinctrl state %s missing (%ld)\n", name, PTR_ERR(s));
+		return;
+	}
+	ret = pinctrl_select_state(p, s);
+	kg8_log("pinctrl state %s selected (ret %d)\n", name, ret);
+}
+
 static void kg8_tp_pinctrl_reset_and_eint(void)
 {
 	struct device_node *np;
 	struct platform_device *pdev;
 	struct pinctrl *p;
-	struct pinctrl_state *s;
 
 	np = of_find_compatible_node(NULL, NULL, "mediatek,touch");
-	if (!np)
+	if (!np) {
+		kg8_log("no mediatek,touch node\n");
 		return;
+	}
 	pdev = of_find_device_by_node(np);
 	of_node_put(np);
-	if (!pdev)
+	if (!pdev) {
+		kg8_log("no platform device for mediatek,touch\n");
 		return;
+	}
 
 	p = devm_pinctrl_get(&pdev->dev);
 	if (IS_ERR(p)) {
 		NVT_ERR("no pinctrl on mediatek,touch node (%ld)\n", PTR_ERR(p));
+		kg8_log("mediatek,touch pinctrl_get failed (%ld)\n", PTR_ERR(p));
 		return;
 	}
 
 	/* hardware reset pulse on GPIO 0 */
-	s = pinctrl_lookup_state(p, "state_rst_output0");
-	if (!IS_ERR(s))
-		pinctrl_select_state(p, s);
+	kg8_select_pinctrl_state(p, "state_rst_output0");
 	msleep(10);
-	s = pinctrl_lookup_state(p, "state_rst_output1");
-	if (!IS_ERR(s))
-		pinctrl_select_state(p, s);
+	kg8_select_pinctrl_state(p, "state_rst_output1");
 	msleep(10);
 
 	/* mux GPIO 1 as EINT input */
-	s = pinctrl_lookup_state(p, "state_eint_as_int");
-	if (!IS_ERR(s))
-		pinctrl_select_state(p, s);
+	kg8_select_pinctrl_state(p, "state_eint_as_int");
 }
 
 struct tag_videolfb {
@@ -1575,6 +1673,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 
 
 	NVT_LOG("start\n");
+	kg8_log("nvt_ts_probe start\n");
 
 	ts = kmalloc(sizeof(struct nvt_ts_data), GFP_KERNEL);
 	if (ts == NULL) {
@@ -1683,19 +1782,28 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		 * raw id bytes are printed by nvt_ts_check_chip_ver_trim().
 		 */
 		NVT_ERR("chip is not identified, using NT36672A map fallback\n");
+		kg8_log("chip trim: no match, fallback NT36672A map\n");
 		ts->mmap = &NT36672A_memory_map;
 		ts->carrier_system = NT36672A_hw_info.carrier_system;
 		ts->hw_crc = NT36672A_hw_info.hw_crc;
 		ret = 0;
+	} else {
+		kg8_log("chip trim: matched\n");
 	}
 
 	ts->abs_x_max = TOUCH_DEFAULT_MAX_WIDTH;
 	ts->abs_y_max = TOUCH_DEFAULT_MAX_HEIGHT;
 
 	/* pick up the real panel resolution from the chip when possible */
-	if (nvt_get_fw_info())
+	if (nvt_get_fw_info()) {
 		NVT_ERR("nvt_get_fw_info failed, keeping %dx%d defaults\n",
 			ts->abs_x_max, ts->abs_y_max);
+		kg8_log("nvt_get_fw_info failed\n");
+	} else {
+		kg8_log("fw info: ver 0x%02X, %dx%d, x_num %d y_num %d\n",
+			ts->fw_ver, ts->abs_x_max, ts->abs_y_max,
+			ts->x_num, ts->y_num);
+	}
 
 	//---allocate input device---
 	ts->input_dev = input_allocate_device();
@@ -1762,6 +1870,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	}
 	//---set int-pin & request irq---
 	client->irq = gpio_to_irq(ts->irq_gpio);
+	kg8_log("gpio_to_irq(%d) = %d\n", ts->irq_gpio, client->irq);
 	if (client->irq <= 0) {
 		NVT_ERR("invalid irq %d for gpio %d\n", client->irq, ts->irq_gpio);
 		ret = -EINVAL;
@@ -1774,10 +1883,12 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 					   ts->int_trigger_type | IRQF_ONESHOT, NVT_SPI_NAME, ts);
 		if (ret != 0) {
 			NVT_ERR("request irq failed. ret=%d\n", ret);
+			kg8_log("request_threaded_irq(%d) failed: %d\n", client->irq, ret);
 			goto err_int_request_failed;
 		} else {
 			nvt_irq_enable(false);
 			NVT_LOG("request irq %d succeed\n", client->irq);
+			kg8_log("request_threaded_irq(%d) ok\n", client->irq);
 		}
 	}
 #if WAKEUP_GESTURE
@@ -1879,6 +1990,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 #endif
 
 	nvt_irq_enable(true);
+	kg8_log("nvt_ts_probe done\n");
 
 	return 0;
 
@@ -2326,6 +2438,8 @@ static int32_t __init nvt_driver_init(void)
 	int32_t ret = 0;
 
 	NVT_LOG("start\n");
+
+	kg8_touch_log_init();
 
 	//---add spi driver---
 	ret = spi_register_driver(&nvt_spi_driver);
