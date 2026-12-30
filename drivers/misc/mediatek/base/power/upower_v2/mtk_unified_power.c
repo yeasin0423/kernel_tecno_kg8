@@ -681,17 +681,22 @@ static int __init upower_get_tbl_ref(void)
 
 	/* clear */
 	ptr = (unsigned char *)(uintptr_t)upower_data_virt_addr;
-	for (i = 0; i < upower_data_size; i++)
-		ptr[i] = 0x0;
+	if (ptr) {
+		for (i = 0; i < upower_data_size; i++)
+			ptr[i] = 0x0;
 
-	upower_tbl_ref = (struct upower_tbl *)(uintptr_t)upower_data_virt_addr;
+		upower_tbl_ref = (struct upower_tbl *)(uintptr_t)upower_data_virt_addr;
 
 #ifdef UPOWER_USE_QOS_IPI
-	upower_send_data_ipi(upower_data_phy_addr, upower_data_size);
+		upower_send_data_ipi(upower_data_phy_addr, upower_data_size);
 #else
-	/* send sspm reserved mem into sspm through eem's ipi */
-	mt_eem_send_upower_table_ref(upower_data_phy_addr, upower_data_size);
+		/* send sspm reserved mem into sspm through eem's ipi */
+		mt_eem_send_upower_table_ref(upower_data_phy_addr, upower_data_size);
 #endif
+	} else {
+		/* KG8: sspm reserved memory not mapped, keep the built-in table */
+		pr_err("upower: sspm reserved mem not ready (virt=0), skip\n");
+	}
 #endif
 	/* upower_tbl_ref has been assigned in get_original_table() if no sspm
 	 */

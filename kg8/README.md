@@ -191,3 +191,31 @@ MT6768 Android 11 tree either:
 - KG8's own kernel config is the only Transsion artefact available, and the
   stock `vmlinux` still carries full symbols, which is why the panel drivers
   above were reconstructed from it rather than ported from a sibling.
+
+## Bootloop #1: sspm v1 required `sspm_mem_key` (fixed)
+
+The first CI kernel bootlooped before adb came up. Captured from the phone's
+pstore (`/sys/fs/pstore/console-ramoops`, written by MTK ram_console into the
+`mediatek,pstore` region) after booting stock again:
+
+```
+[SSPM] cannot find property
+[SSPM] Reserved Memory Failed
+sspm: probe of 10440000.sspm failed with error -1
+...
+Unable to handle kernel NULL pointer dereference at virtual address 00000000
+PC : upower_get_tbl_ref+0x60/0xe4
+Call trace: do_one_initcall -> upower_get_tbl_ref -> panic -> reboot loop
+```
+
+Root cause: this tree's old sspm v1 driver (`sspm_reservedmem.c`) bails out of
+`sspm_reserve_memory_init()` with `-EINVAL` when the DT node has no
+`sspm_mem_key` property, even though the value is never used and the reserved
+memory itself is found through the `mediatek,reserve-memory-sspm_share`
+reserved-memory node. KG8's stock DTB (newer sspm driver) dropped that
+property, so the probe failed, `sspm_reserve_mblock[UPD_MEM_ID].start_virt`
+stayed 0, and `subsys_initcall(upower_get_tbl_ref)` memset 0x1800 bytes at
+address 0.
+
+Fix: treat `sspm_mem_key` as optional, and make `upower_get_tbl_ref()` skip the
+clear/IPI when the reserved memory virt address is 0 instead of faulting.

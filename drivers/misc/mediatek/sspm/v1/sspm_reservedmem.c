@@ -150,12 +150,18 @@ int sspm_reserve_memory_init(struct platform_device *pdev)
 	if (sspm_mem_base_phys == 0)
 		return -1;
 	/* Get reserved memory */
+	/*
+	 * KG8: the stock DTB dropped the legacy "sspm_mem_key" property (the
+	 * newer stock sspm driver does not look for it).  The value is not used
+	 * here anyway - the reserved memory is already located by
+	 * sspm_reserve_mem_of_init() through the reserved-memory compatible
+	 * "mediatek,reserve-memory-sspm_share".  Only the presence check below
+	 * remains, so treat the property as optional.
+	 */
 	ret = of_property_read_string(pdev->dev.of_node, "sspm_mem_key",
 			&mem_key);
-	if (ret) {
-		pr_info("[SSPM] cannot find property\n");
-		return -EINVAL;
-	}
+	if (ret)
+		pr_info("[SSPM] sspm_mem_key not in DT, using reserved memory node\n");
 
 	/* Set reserved memory table */
 	sspm_mem_num = of_property_count_u32_elems(
