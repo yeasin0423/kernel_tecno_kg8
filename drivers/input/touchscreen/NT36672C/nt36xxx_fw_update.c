@@ -18,6 +18,7 @@
 
 #include <linux/firmware.h>
 #include <linux/gpio.h>
+#include <linux/string.h>
 
 #include "nt36xxx.h"
 
@@ -965,20 +966,17 @@ int32_t nvt_update_firmware(char *firmware_name)
 {
 	int32_t ret = 0;
 
-	/*
-	 * KG8 bring-up: the chip already runs the stock KG8 firmware and the
-	 * driver has no KG8 image to flash; fail fast instead of blocking
-	 * on request_firmware() while holding ts->lock.
-	 */
-	if (firmware_name && strstr(firmware_name, "kg8"))
-		return -ENOENT;
+	kg8_log("fw_update(%s) start\n", firmware_name ? firmware_name : "(null)");
 
 	// request bin file in "/etc/firmware"
 	ret = update_firmware_request(firmware_name);
 	if (ret) {
 		NVT_ERR("update_firmware_request failed. (%d)\n", ret);
+		kg8_log("fw_update: request %s failed %d\n",
+			firmware_name ? firmware_name : "(null)", ret);
 		goto request_firmware_fail;
 	}
+	kg8_log("fw_update: got %u bytes\n", fw_entry ? fw_entry->size : 0);
 
 	/* initial buffer and variable */
 	ret = nvt_download_init();
@@ -1000,10 +998,13 @@ int32_t nvt_update_firmware(char *firmware_name)
 	NVT_LOG("Update firmware success! <%ld us>\n",
 		(end.tv_sec - start.tv_sec) * 1000000L + (end.tv_usec - start.tv_usec));
 
+	kg8_log("fw_update: download ok\n");
+
 	/* Get FW Info */
 	ret = nvt_get_fw_info();
 	if (ret) {
 		NVT_ERR("nvt_get_fw_info failed. (%d)\n", ret);
+		kg8_log("fw_update: fw_info failed %d\n", ret);
 	}
 
 download_fail:
@@ -1028,8 +1029,30 @@ return:
 *******************************************************/
 void Boot_Update_Firmware(struct kthread_work *work)
 {
+	char *lcm = NULL;
+
+	/*
+	 * Mirror stock nvt_choose_fw(): pick the image from the LCM name.
+	 * This runs from the delayed worker, when mtkfb has parsed the
+	 * videolfb tag and userspace has mounted /vendor/firmware.
+	 */
+#ifdef CONFIG_MTK_FB
+	lcm = mtkfb_find_lcm_driver();
+#endif
+	if (lcm && !strcmp(lcm, "nt36672c_fhdp_dsi_vdo_tm_tm_kg8"))
+		strncpy(novatek_firmware, "novatek_ts_fw.bin",
+			sizeof(novatek_firmware) - 1);
+	else
+		strncpy(novatek_firmware, "novatek_ts_fw_01.bin",
+			sizeof(novatek_firmware) - 1);
+	novatek_firmware[sizeof(novatek_firmware) - 1] = '\0';
+	kg8_log("fw worker: lcm=%s fw=%s\n", lcm ? lcm : "(null)",
+		novatek_firmware);
+
+	kg8_log("boot fw worker running\n");
 	mutex_lock(&ts->lock);
 	nvt_update_firmware(BOOT_UPDATE_FIRMWARE_NAME);
 	mutex_unlock(&ts->lock);
+	kg8_log("boot fw worker done\n");
 }
 #endif				/* BOOT_UPDATE_FIRMWARE */

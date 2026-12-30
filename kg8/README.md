@@ -501,3 +501,65 @@ Changes:
   `request_threaded_irq()` results.  It survives the dmesg flood, so
   `adb shell "su -c 'cat /proc/kg8_touch'"` is enough to debug the next
   boot.
+
+## Bring-up #9: touch dead because the no-flash firmware was never loaded
+
+`/proc/kg8_touch` from the bring-up #8 image showed:
+
+```
+nvt_ts_probe start
+irq_gpio=326 (pinctrl gpio base 325 + pin 1)
+pinctrl state state_rst_output0 selected (ret 0)
+pinctrl state state_rst_output1 selected (ret 0)
+pinctrl state state_eint_as_int selected (ret 0)
+chip id try 1: 0C 00 00 72 66 03
+chip trim: matched
+nvt_get_fw_info failed
+gpio_to_irq(326) = 27
+request_threaded_irq(27) ok
+nvt_ts_probe done
+```
+
+SPI works (the chip id `0C .. 72 66 03` matches the NT36675 entry of the
+trim table) and the IRQ request succeeds, yet `nvt_get_fw_info` fails.  That
+is the signature of a chip still running its ROM bootloader: the KG8 uses
+the *no-flash* Novatek NT36675 variant, so its touch firmware is not in the
+chip and must be downloaded by the driver from `/vendor/firmware`.
+
+The earlier port had deliberately disabled that download ("the chip already
+runs the stock firmware") and pointed `request_firmware()` at a nonexistent
+`novatek_ts_fw_kg8.bin`.  The stock kernel's `nvt_ts_probe` queues
+`Boot_Update_Firmware` on a delayed workqueue; that worker calls
+`nvt_choose_fw()` -> `nvt_update_firmware()`, which downloads
+`novatek_ts_fw.bin` (KG8 Tianma panel, LCM name
+`nt36672c_fhdp_dsi_vdo_tm_tm_kg8`) or `novatek_ts_fw_01.bin` (all other
+panels) and then calls `nvt_boot_ready()` + `nvt_check_fw_reset_state()`.
+
+Changes:
+* `nt36xxx_fw_update.c`: removed the KG8 early-return hack.
+* `nt36xxx.c`: re-enabled the `nvt_fwu_worker` kthread and queue
+  `Boot_Update_Firmware` 10 s after probe; the worker picks the firmware
+  name from `mtkfb_find_lcm_driver()` exactly like stock `nvt_choose_fw()`.
+* IRQ now comes from the DT (`irq_of_parse_and_map()` on the
+  `mediatek,touch` node, falling back to `gpio_to_irq()`), and is requested
+  with `IRQF_TRIGGER_RISING | IRQF_ONESHOT` like stock (the previous build
+  used `IRQF_TRIGGER_FALLING`).
+* `/proc/kg8_touch` now also logs the raw fw-info bytes, firmware download
+  progress, and an IRQ counter plus the first 30 point-data packets, and
+  prints `irq_count` / GPIO level on read.
+
+## Bring-up #9b: reboot bootloader / recovery reboot dropped the reboot reason
+
+`adb reboot bootloader` powered the phone off instead of entering fastboot,
+and `reboot bootloader` from recovery re-entered recovery.  Root cause: the
+donor tree's `drivers/firmware/psci.c` sets `arm_pm_restart = psci_sys_reset`
+whenever `CONFIG_MEDIATEK_WATCHDOG` is unset.  On KG8 the MTK watchdog
+kicker (`CONFIG_MTK_WD_KICKER=y`, `CONFIG_MEDIATEK_WATCHDOG` unset) is used,
+so PSCI overwrote `arm_pm_restart` and `machine_restart()` called
+`psci_sys_reset()` directly, bypassing the MTK restart handler
+(`wd_api.c: arch_reset()`) that sets the RTC fast-boot / recovery bits.
+Stock has no reference to `psci_sys_reset`, i.e. it never installs it.
+
+Fix: keep `arm_pm_restart` NULL when `CONFIG_MTK_WD_KICKER` is enabled so
+`do_kernel_restart()` reaches `mtk_arch_reset_handle()` -> `arch_reset()` ->
+`rtc_mark_fast()` / `rtc_mark_recovery()` -> `wdt_arch_reset()`.

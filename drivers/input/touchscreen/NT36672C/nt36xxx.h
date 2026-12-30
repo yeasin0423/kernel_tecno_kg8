@@ -186,6 +186,10 @@ typedef enum {
 extern struct nvt_ts_data *ts;
 
 //---extern functions---
+#ifdef CONFIG_MTK_FB
+extern char *mtkfb_find_lcm_driver(void);
+#endif
+void kg8_log(const char *fmt, ...);
 int32_t CTP_SPI_READ(struct spi_device *client, uint8_t *buf, uint16_t len);
 int32_t CTP_SPI_WRITE(struct spi_device *client, uint8_t *buf, uint16_t len);
 void nvt_bootloader_reset(void);

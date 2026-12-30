@@ -561,7 +561,14 @@ static void __init psci_0_2_set_functions(void)
 
 	psci_ops.migrate_info_type = psci_migrate_info_type;
 
-#if !defined(CONFIG_MEDIATEK_WATCHDOG)
+/*
+ * KG8: when the MTK watchdog kicker (CONFIG_MTK_WD_KICKER) is in use, the
+ * MTK restart handler (wd_api.c, arch_reset) must stay in charge so that
+ * reboot commands such as "bootloader"/"recovery" set the RTC fast-boot
+ * flags before resetting.  Letting PSCI overwrite arm_pm_restart bypasses
+ * that handler and drops the reboot reason.
+ */
+#if !defined(CONFIG_MEDIATEK_WATCHDOG) && !defined(CONFIG_MTK_WD_KICKER)
 	arm_pm_restart = psci_sys_reset;
 #endif
 

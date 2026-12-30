@@ -29,6 +29,7 @@
 #include <linux/gpio/driver.h>
 #include <linux/seq_file.h>
 #include <linux/string.h>
+#include <linux/kthread.h>
 
 #if defined(CONFIG_FB)
 #ifdef CONFIG_DRM_MSM
@@ -70,8 +71,9 @@ static struct pinctrl_state *nt36672_spi_mode_default;
  * milestones in memory and expose it read-only as /proc/kg8_touch.
  */
 static char kg8_touch_log[4096];
+static atomic_t kg8_irq_count = ATOMIC_INIT(0);
 
-static void kg8_log(const char *fmt, ...)
+void kg8_log(const char *fmt, ...)
 {
 	va_list args;
 	size_t len = strlen(kg8_touch_log);
@@ -86,6 +88,12 @@ static void kg8_log(const char *fmt, ...)
 static int kg8_touch_log_show(struct seq_file *m, void *v)
 {
 	seq_printf(m, "%s", kg8_touch_log);
+	seq_printf(m, "irq_count=%d\n", atomic_read(&kg8_irq_count));
+	if (ts) {
+		seq_printf(m, "irq_gpio=%d level=%d irq_enabled=%d irq=%d\n",
+			   ts->irq_gpio, gpio_get_value(ts->irq_gpio),
+			   ts->irq_enabled, ts->client ? ts->client->irq : -1);
+	}
 	return 0;
 }
 
@@ -711,6 +719,8 @@ info_retry:
 	//---read fw info---
 	buf[0] = EVENT_MAP_FWINFO;
 	CTP_SPI_READ(ts->client, buf, 17);
+	kg8_log("fwinfo raw: %02X %02X %02X %02X %02X %02X %02X %02X %02X\n",
+		buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7], buf[8], buf[9]);
 	ts->fw_ver = buf[1];
 	ts->x_num = buf[3];
 	ts->y_num = buf[4];
@@ -1343,7 +1353,18 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	ret = CTP_SPI_READ(ts->client, point_data, POINT_DATA_LEN + 1);
 	if (ret < 0) {
 		NVT_ERR("CTP_SPI_READ failed.(%d)\n", ret);
+		kg8_log("irq read failed %d\n", ret);
 		goto XFER_ERROR;
+	}
+	{
+		int kg8_cnt = atomic_inc_return(&kg8_irq_count);
+
+		if (kg8_cnt <= 30)
+			kg8_log("irq#%d: %02X %02X %02X %02X %02X %02X %02X %02X chk=%d\n",
+				kg8_cnt, point_data[0], point_data[1], point_data[2],
+				point_data[3], point_data[4], point_data[5],
+				point_data[6], point_data[7],
+				nvt_ts_point_data_checksum(point_data, POINT_DATA_CHECKSUM_LEN));
 	}
 #if NVT_TOUCH_WDT_RECOVERY
 	/* ESD protect by WDT */
@@ -1590,6 +1611,23 @@ Description:
 return:
 	Executive outcomes. 0---succeed. negative---failed
 *******************************************************/
+/*
+ * KG8: the live DT touch node (DTBO fragment 35) carries the EINT specifier,
+ * exactly like the stock driver's irq_of_parse_and_map() call.
+ */
+static int kg8_get_touch_irq(void)
+{
+	struct device_node *np;
+	int irq = 0;
+
+	np = of_find_compatible_node(NULL, NULL, "mediatek,touch");
+	if (np) {
+		irq = irq_of_parse_and_map(np, 0);
+		of_node_put(np);
+	}
+	return irq;
+}
+
 /*
  * KG8 bring-up: the KG8 DTB keeps the touch reset/EINT pins in the
  * "mediatek,touch" node's pinctrl states instead of novatek,reset-gpio /
@@ -1869,18 +1907,24 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		goto err_input_register_device_failed;
 	}
 	//---set int-pin & request irq---
-	client->irq = gpio_to_irq(ts->irq_gpio);
-	kg8_log("gpio_to_irq(%d) = %d\n", ts->irq_gpio, client->irq);
+	client->irq = kg8_get_touch_irq();
+	kg8_log("dt irq=%d, gpio_to_irq(%d)=%d, gpio level=%d\n",
+		client->irq, ts->irq_gpio, gpio_to_irq(ts->irq_gpio),
+		gpio_get_value(ts->irq_gpio));
+	if (client->irq <= 0)
+		client->irq = gpio_to_irq(ts->irq_gpio);
 	if (client->irq <= 0) {
 		NVT_ERR("invalid irq %d for gpio %d\n", client->irq, ts->irq_gpio);
+		kg8_log("no valid irq\n");
 		ret = -EINVAL;
 		goto err_int_request_failed;
 	}
 	if (client->irq > 0) {
 		NVT_LOG("int_trigger_type=%d\n", ts->int_trigger_type);
 		ts->irq_enabled = true;
+		/* KG8: stock uses IRQF_TRIGGER_RISING | IRQF_ONESHOT (0x2001). */
 		ret = request_threaded_irq(client->irq, NULL, nvt_ts_work_func,
-					   ts->int_trigger_type | IRQF_ONESHOT, NVT_SPI_NAME, ts);
+					   IRQF_TRIGGER_RISING | IRQF_ONESHOT, NVT_SPI_NAME, ts);
 		if (ret != 0) {
 			NVT_ERR("request irq failed. ret=%d\n", ret);
 			kg8_log("request_threaded_irq(%d) failed: %d\n", client->irq, ret);
@@ -1897,20 +1941,35 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 
 #if BOOT_UPDATE_FIRMWARE
 	/*
-	 * KG8 bring-up: never flash a foreign firmware image - the chip
-	 * already runs the stock KG8 firmware.  Point request_firmware() at
-	 * a name that does not exist so the boot update worker is a no-op.
+	 * KG8: the NT36675 is a no-flash part; its firmware must be loaded from
+	 * /vendor/firmware on every boot.  Mirror the stock nvt_choose_fw():
+	 * the KG8 Tianma panel uses novatek_ts_fw.bin, everything else uses
+	 * novatek_ts_fw_01.bin.
 	 */
-	strncpy(novatek_firmware, "novatek_ts_fw_kg8.bin", sizeof(novatek_firmware) - 1);
-	novatek_firmware[sizeof(novatek_firmware) - 1] = '\0';
-	NVT_LOG("kg8 touch fw name : %s\n", novatek_firmware);
-	/*
-	 * KG8 bring-up: do not run the boot firmware update worker.  The
-	 * requested image does not exist, and request_firmware() would hold
-	 * ts->lock while waiting for the uevent timeout, freezing touch.
-	 */
-	nvt_fwu_worker = NULL;
-	NVT_LOG("kg8: boot fw update worker disabled\n");
+	{
+		/*
+		 * The final choice is made in Boot_Update_Firmware() once
+		 * userspace (and the LCM tag) are up; keep a sane default in
+		 * case resume runs before the worker.
+		 */
+		strncpy(novatek_firmware, "novatek_ts_fw_01.bin",
+			sizeof(novatek_firmware) - 1);
+		novatek_firmware[sizeof(novatek_firmware) - 1] = '\0';
+		kg8_log("default fw=%s\n", novatek_firmware);
+
+		nvt_fwu_worker = kthread_create_worker(0, "nvt_fwu_worker");
+		if (IS_ERR_OR_NULL(nvt_fwu_worker)) {
+			NVT_ERR("nvt_fwu_worker create kthread failed\n");
+			kg8_log("kthread_create_worker failed\n");
+			nvt_fwu_worker = NULL;
+			ret = -ENOMEM;
+			goto err_create_nvt_fwu_wq_failed;
+		}
+		kthread_init_delayed_work(&ts->nvt_fwu_dw, Boot_Update_Firmware);
+		kthread_queue_delayed_work(nvt_fwu_worker, &ts->nvt_fwu_dw,
+					   msecs_to_jiffies(10000));
+		kg8_log("boot fw worker queued (10s)\n");
+	}
 #endif
 
 	NVT_LOG("NVT_TOUCH_ESD_PROTECT is %d\n", NVT_TOUCH_ESD_PROTECT);
