@@ -2855,19 +2855,38 @@ static bool kg8_dev_has_shutdown(struct device *dev)
 	       (dev->driver && dev->driver->shutdown);
 }
 
+/*
+ * Record the shutdown phase both in the battery-backed RTC byte and (from
+ * device 85 on, close to where the shutdown stalls) in the kernel log, so
+ * that the pstore console record of the failed boot names the last device
+ * and phase even if the RTC bytes are lost.
+ */
+static void kg8_trace_phase(int idx, const char *name, u8 stage)
+{
+	kg8_trace_stage(stage);
+	if (idx >= 85)
+		pr_err("kg8_tr: [%d] %s stage=0x%02x\n", idx, name, stage);
+}
+
 void device_shutdown(void)
 {
 	struct device *dev, *parent;
+	const char *name;
+	bool has_shutdown;
 	int trace_idx = 0;
 
 	kg8_trace_stage(KG8_TR_DEVSHUT_ENTER);
+	pr_err("kg8_tr: device_shutdown enter\n");
 	wait_for_device_probe();
 	kg8_trace_stage(KG8_TR_DEVSHUT_PROBED);
+	pr_err("kg8_tr: wait_for_device_probe done\n");
 	device_block_probing();
 	kg8_trace_stage(KG8_TR_DEVSHUT_BLOCKED);
+	pr_err("kg8_tr: device_block_probing done\n");
 
 	cpufreq_suspend();
 	kg8_trace_stage(KG8_TR_DEVSHUT_CPUFREQ);
+	pr_err("kg8_tr: cpufreq_suspend done, loop start\n");
 
 	spin_lock(&devices_kset->list_lock);
 	/*
@@ -2893,19 +2912,31 @@ void device_shutdown(void)
 		list_del_init(&dev->kobj.entry);
 		spin_unlock(&devices_kset->list_lock);
 
+		name = dev_name(dev);
+		kg8_trace_dev(kg8_dev_hash(name));
+		kg8_trace_phase(trace_idx, name, KG8_TR_DEVSHUT_PRE_LOCK);
+
 		/* hold lock to avoid race with probe/release */
 		if (parent)
 			device_lock(parent);
+		if (trace_idx >= 85)
+			kg8_trace_phase(trace_idx, name,
+					KG8_TR_DEVSHUT_POST_PARENT_LOCK);
 		device_lock(dev);
+		if (trace_idx >= 85)
+			kg8_trace_phase(trace_idx, name,
+					KG8_TR_DEVSHUT_POST_DEV_LOCK);
 
 		/* Don't allow any more runtime suspends */
 		pm_runtime_get_noresume(dev);
 		pm_runtime_barrier(dev);
+		if (trace_idx >= 85)
+			kg8_trace_phase(trace_idx, name,
+					KG8_TR_DEVSHUT_POST_PM_BARRIER);
 
-		if (kg8_dev_has_shutdown(dev)) {
-			kg8_trace_dev((u8)trace_idx);
-			kg8_trace_stage(KG8_TR_DEVSHUT_DEV);
-		}
+		has_shutdown = kg8_dev_has_shutdown(dev);
+		if (has_shutdown)
+			kg8_trace_phase(trace_idx, name, KG8_TR_DEVSHUT_DEV);
 
 		if (dev->class && dev->class->shutdown_pre) {
 			if (initcall_debug)
@@ -2922,8 +2953,9 @@ void device_shutdown(void)
 			dev->driver->shutdown(dev);
 		}
 
-		if (kg8_dev_has_shutdown(dev)) {
-			kg8_trace_stage(KG8_TR_DEVSHUT_DEV_DONE);
+		if (has_shutdown) {
+			kg8_trace_phase(trace_idx, name,
+					KG8_TR_DEVSHUT_DEV_DONE);
 			trace_idx++;
 		}
 
@@ -2934,15 +2966,21 @@ void device_shutdown(void)
 		put_device(dev);
 		put_device(parent);
 
+		if (trace_idx >= 85)
+			kg8_trace_phase(trace_idx, name,
+					KG8_TR_DEVSHUT_ITER_DONE);
+
 		spin_lock(&devices_kset->list_lock);
 	}
 	spin_unlock(&devices_kset->list_lock);
 	kg8_trace_stage(KG8_TR_DEVSHUT_DONE);
+	pr_err("kg8_tr: device_shutdown done (%d devices)\n", trace_idx);
 }
 
 /*
- * KG8 reboot tracer: reproduce the device_shutdown() order so the index
- * recorded in RTC_AL_DOM can be resolved to a device name after the next boot.
+ * KG8 reboot tracer: reproduce the device_shutdown() order so the device
+ * whose name hash was recorded in RTC_AL_DOM can be resolved after the next
+ * boot.
  */
 int kg8_trace_shutdown_dev_count(void)
 {
@@ -2981,6 +3019,40 @@ int kg8_trace_shutdown_dev_name(int idx, char *buf, size_t len)
 	}
 	spin_unlock(&devices_kset->list_lock);
 	return ret;
+}
+
+/*
+ * Return every device in devices_kset whose name hash equals @hash, so the
+ * recorded hash can be resolved even if it belongs to a device that has no
+ * shutdown callback (and is therefore not in the shutdown-only list).
+ */
+int kg8_trace_hash_names(u8 hash, char *buf, size_t len)
+{
+	struct device *dev;
+	size_t used = 0;
+	int matches = 0;
+
+	if (!devices_kset || !len)
+		return 0;
+	buf[0] = '\0';
+	spin_lock(&devices_kset->list_lock);
+	list_for_each_entry(dev, &devices_kset->list, kobj.entry) {
+		if (kg8_dev_hash(dev_name(dev)) != hash)
+			continue;
+		matches++;
+		if (used + 1 < len) {
+			int n = snprintf(buf + used, len - used, "%s%s",
+					 used ? "," : "", dev_name(dev));
+
+			if (n > 0) {
+				used += (size_t)n;
+				if (used >= len)
+					used = len - 1;
+			}
+		}
+	}
+	spin_unlock(&devices_kset->list_lock);
+	return matches;
 }
 
 /*

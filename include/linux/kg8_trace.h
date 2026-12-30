@@ -5,14 +5,22 @@
  * The KG8 has no ramoops region in its DTB and the previous bring-up logs
  * showed that every reboot/poweroff mode ended in a dead, screen-off phone
  * with no kernel log left behind.  To find out where the kernel stops, the
- * shutdown path writes a stage code into RTC_SPAR0[15:8] and the index of the
- * device currently being shut down into RTC_AL_DOM[15:8].  Both bytes are
- * reserved on MT6358 in this build (CONFIG_OPLUS_BUG_STABILITY is off, so the
- * Oplus spare-bit users do not exist) and battery backed, so they keep the
- * last shutdown stage across a reset or a battery pull.
+ * shutdown path writes a stage/phase code into RTC_AL_DOW[15:8] and an 8-bit
+ * hash of the name of the device currently being shut down into
+ * RTC_AL_DOM[15:8].  Both bytes are reserved on MT6358 in this build
+ * (CONFIG_OPLUS_BUG_STABILITY and CONFIG_OPLUS_CHARGER_MTK6771 are off, so
+ * the Oplus spare-bit users do not exist) and battery backed, so they keep
+ * the last shutdown state across a reset or a battery pull.
  *
- * /proc/kg8_reboot_trace decodes the values after the next boot, including
- * the name of the device whose index was recorded.
+ * Note: RTC_SPAR0[15:8] was used first, but the bootloader overwrites that
+ * byte with 0x05 on every boot, so the stage byte moved to RTC_AL_DOW[15:8]
+ * (RTC_NEW_SPARE2) and the device is recorded by name hash instead of by
+ * index so that the value can still be resolved if the device list order
+ * changes between boots.
+ *
+ * /proc/kg8_reboot_trace decodes the values after the next boot, lists the
+ * devices whose name hash matches the recorded one, and prints the
+ * shutdown-capable devices in device_shutdown() order with their hashes.
  */
 #ifndef _LINUX_KG8_TRACE_H
 #define _LINUX_KG8_TRACE_H
@@ -51,16 +59,36 @@ enum kg8_trace_stage {
 	KG8_TR_MACHINE_HALT = 0x1c,
 	KG8_TR_DEVSHUT_DEV = 0x1d,
 	KG8_TR_DEVSHUT_DEV_DONE = 0x1e,
+	/* Per-device phases inside the device_shutdown() loop. */
+	KG8_TR_DEVSHUT_PRE_LOCK = 0x20,
+	KG8_TR_DEVSHUT_POST_PARENT_LOCK = 0x21,
+	KG8_TR_DEVSHUT_POST_DEV_LOCK = 0x22,
+	KG8_TR_DEVSHUT_POST_PM_BARRIER = 0x23,
+	KG8_TR_DEVSHUT_ITER_DONE = 0x24,
 };
+
+/*
+ * 8-bit djb2 hash of a device name.  Stored in RTC_AL_DOM[15:8] so the
+ * device being shut down can be identified even if the devices_kset order
+ * differs between the shutdown boot and the boot that reads the trace.
+ */
+static inline u8 kg8_dev_hash(const char *name)
+{
+	unsigned int h = 5381;
+
+	while (*name)
+		h = ((h << 5) + h) + (unsigned char)*name++;
+	return (u8)h;
+}
 
 #if defined(CONFIG_MT6358_MISC)
 void kg8_trace_stage(u8 stage);
-void kg8_trace_dev(u8 idx);
+void kg8_trace_dev(u8 hash);
 u8 kg8_trace_get_stage(void);
 u8 kg8_trace_get_dev(void);
 #else
 static inline void kg8_trace_stage(u8 stage) { }
-static inline void kg8_trace_dev(u8 idx) { }
+static inline void kg8_trace_dev(u8 hash) { }
 static inline u8 kg8_trace_get_stage(void) { return 0; }
 static inline u8 kg8_trace_get_dev(void) { return 0; }
 #endif
@@ -68,5 +96,7 @@ static inline u8 kg8_trace_get_dev(void) { return 0; }
 /* drivers/base/core.c: shutdown-capable devices in device_shutdown() order. */
 int kg8_trace_shutdown_dev_count(void);
 int kg8_trace_shutdown_dev_name(int idx, char *buf, size_t len);
+/* drivers/base/core.c: names of all devices whose name hash equals @hash. */
+int kg8_trace_hash_names(u8 hash, char *buf, size_t len);
 
 #endif /* _LINUX_KG8_TRACE_H */

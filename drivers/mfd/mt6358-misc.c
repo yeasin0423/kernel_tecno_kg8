@@ -428,9 +428,11 @@ static int rtc_write_trigger(void)
 /*
  * KG8 reboot/poweroff progress trace.
  *
- * RTC_SPAR0[15:8] and RTC_AL_DOM[15:8] are reserved bits on MT6358 in this
- * build and are battery backed, so they keep the last shutdown stage and the
- * index of the device being shut down across a reset (or a battery pull).
+ * RTC_AL_DOW[15:8] (RTC_NEW_SPARE2) and RTC_AL_DOM[15:8] (RTC_NEW_SPARE1)
+ * are reserved bits on MT6358 in this build and are battery backed, so they
+ * keep the last shutdown stage and the device-name hash across a reset (or a
+ * battery pull).  RTC_SPAR0[15:8] is NOT used: the bootloader overwrites it
+ * with 0x05 on every boot.
  * /proc/kg8_reboot_trace decodes them after the next boot.
  */
 static u8 kg8_saved_stage;
@@ -442,7 +444,7 @@ u8 kg8_trace_get_stage(void)
 
 	if (!rtc_misc)
 		return 0;
-	if (rtc_field_read(RTC_SPAR0, 0xff00, 8, &v))
+	if (rtc_field_read(RTC_AL_DOW, 0xff00, 8, &v))
 		return 0;
 	return (u8)v;
 }
@@ -452,7 +454,7 @@ void kg8_trace_stage(u8 stage)
 {
 	if (!rtc_misc)
 		return;
-	rtc_update_bits(RTC_SPAR0, 0xff00, ((unsigned int)stage) << 8);
+	rtc_update_bits(RTC_AL_DOW, 0xff00, ((unsigned int)stage) << 8);
 	rtc_write_trigger();
 }
 EXPORT_SYMBOL(kg8_trace_stage);
@@ -469,11 +471,11 @@ u8 kg8_trace_get_dev(void)
 }
 EXPORT_SYMBOL(kg8_trace_get_dev);
 
-void kg8_trace_dev(u8 idx)
+void kg8_trace_dev(u8 hash)
 {
 	if (!rtc_misc)
 		return;
-	rtc_update_bits(RTC_AL_DOM, 0xff00, ((unsigned int)idx) << 8);
+	rtc_update_bits(RTC_AL_DOM, 0xff00, ((unsigned int)hash) << 8);
 	rtc_write_trigger();
 }
 EXPORT_SYMBOL(kg8_trace_dev);
@@ -493,6 +495,11 @@ static const char *kg8_trace_stage_name(u8 stage)
 	case KG8_TR_DEVSHUT_DONE: return "DEVICE_SHUTDOWN_DONE";
 	case KG8_TR_DEVSHUT_DEV: return "DEVICE_SHUTDOWN_IN_CALLBACK";
 	case KG8_TR_DEVSHUT_DEV_DONE: return "DEVICE_SHUTDOWN_CALLBACK_DONE";
+	case KG8_TR_DEVSHUT_PRE_LOCK: return "DEVICE_SHUTDOWN_PRE_LOCK";
+	case KG8_TR_DEVSHUT_POST_PARENT_LOCK: return "DEVICE_SHUTDOWN_POST_PARENT_LOCK";
+	case KG8_TR_DEVSHUT_POST_DEV_LOCK: return "DEVICE_SHUTDOWN_POST_DEV_LOCK";
+	case KG8_TR_DEVSHUT_POST_PM_BARRIER: return "DEVICE_SHUTDOWN_POST_PM_BARRIER";
+	case KG8_TR_DEVSHUT_ITER_DONE: return "DEVICE_SHUTDOWN_ITER_DONE";
 	case KG8_TR_MIGRATE: return "MIGRATE_TO_REBOOT_CPU";
 	case KG8_TR_SYSCORE: return "SYSCORE_SHUTDOWN";
 	case KG8_TR_SYSCORE_DONE: return "SYSCORE_SHUTDOWN_DONE";
@@ -518,29 +525,36 @@ static const char *kg8_trace_stage_name(u8 stage)
 
 static int kg8_trace_proc_show(struct seq_file *m, void *v)
 {
-	unsigned int spar0 = 0, aldom = 0;
-	char name[64];
-	int i, n;
+	unsigned int spar0 = 0, aldow = 0, aldom = 0;
+	char name[64], cand[256];
+	int i, n, matches;
 
 	if (rtc_misc) {
 		rtc_read(RTC_SPAR0, &spar0);
+		rtc_read(RTC_AL_DOW, &aldow);
 		rtc_read(RTC_AL_DOM, &aldom);
 	}
 
 	seq_printf(m, "stage=0x%02x (%s)\n", kg8_saved_stage,
 		   kg8_trace_stage_name(kg8_saved_stage));
-	seq_printf(m, "dev=%u\n", kg8_saved_dev);
-	if (!kg8_trace_shutdown_dev_name(kg8_saved_dev, name, sizeof(name)))
-		seq_printf(m, "dev_name=%s\n", name);
+	seq_printf(m, "dev_hash=0x%02x\n", kg8_saved_dev);
+	matches = kg8_trace_hash_names(kg8_saved_dev, cand, sizeof(cand));
+	if (matches)
+		seq_printf(m, "dev_name=%s (hash matches %d)\n",
+			   cand, matches);
 	else
 		seq_puts(m, "dev_name=?\n");
-	seq_printf(m, "raw_spar0=0x%04x raw_al_dom=0x%04x\n", spar0, aldom);
+	seq_printf(m, "raw_spar0=0x%04x raw_al_dow=0x%04x raw_al_dom=0x%04x\n",
+		   spar0, aldow, aldom);
 
 	n = kg8_trace_shutdown_dev_count();
 	seq_printf(m, "shutdown_devices=%d\n", n);
 	for (i = 0; i < n && i < 255; i++) {
 		if (!kg8_trace_shutdown_dev_name(i, name, sizeof(name)))
-			seq_printf(m, "[%d] %s\n", i, name);
+			seq_printf(m, "[%d] 0x%02x %s%s\n", i,
+				   kg8_dev_hash(name), name,
+				   kg8_dev_hash(name) == kg8_saved_dev ?
+				   " *" : "");
 	}
 	return 0;
 }

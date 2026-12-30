@@ -580,18 +580,39 @@ showed that `machine_restart`, `arch_reset`, `wdt_arch_reset` and
 earlier: in the reboot notifier chain, `usermodehelper_disable()`,
 `device_shutdown()` or `syscore_shutdown()`.
 
-To locate it, the shutdown path now records a stage code in `RTC_SPAR0[15:8]`
-and the index of the device being shut down in `RTC_AL_DOM[15:8]`.  Both bytes
-are reserved on MT6358 in this config (OPLUS_BUG_STABILITY is off) and are
-battery backed, so they survive a reset or a battery pull.
+The shutdown path records a stage/phase code in `RTC_AL_DOW[15:8]`
+(`RTC_NEW_SPARE2`) and an 8-bit hash of the name of the device currently being
+shut down in `RTC_AL_DOM[15:8]` (`RTC_NEW_SPARE1`).  Both bytes are reserved
+on MT6358 in this config (OPLUS_BUG_STABILITY and OPLUS_CHARGER_MTK6771 are
+off) and are battery backed, so they survive a reset or a battery pull.
+
+The first version used `RTC_SPAR0[15:8]` for the stage, but every boot leaves
+`0x05` in that byte (the bootloader/preloader writes it, so the kernel stage
+was lost before `/proc` could be read).  The device was also recorded by index
+in `device_shutdown()` order; the current version stores a name hash so the
+device can still be identified if the `devices_kset` order shifts between
+boots.
 
 Stages (`include/linux/kg8_trace.h`): 0x01 reboot syscall, 0x02/0x03 restart
 prepare/notifier done, 0x04 usermodehelper disabled, 0x05..0x09
 device_shutdown enter/wait_probe/probing_blocked/cpufreq_suspend/done,
 0x0a migrate, 0x0b/0x0c syscore enter/done, 0x0d machine_restart,
 0x0f arch_reset, 0x11 wd_sw_reset, 0x13/0x14 wdt_arch_reset/before pwrap
-disable, 0x15..0x1a poweroff path, 0x1d in a device shutdown callback (index
-in the dev register), 0x1e callback returned.
+disable, 0x15..0x1a poweroff path, 0x1d in a device shutdown callback,
+0x1e callback returned, and 0x20..0x24 for the per-device phases of the
+`device_shutdown()` loop: pre-lock, post-parent-lock, post-device-lock,
+post-`pm_runtime_barrier()`, end-of-iteration (0x20..0x24 are recorded for
+devices after the 90th shutdown-capable one, 0x20 is recorded for every
+device).
+
+In addition, once the shutdown loop has passed 85 shutdown-capable devices,
+every phase is printed with `pr_err("kg8_tr: [%d] %s stage=0x%02x\n")` so the
+pstore console record of the failed boot (if ramoops is active) names the
+last device and phase even when the RTC bytes are lost.  Read it with:
+
+```bash
+adb shell "su -c 'tail -n 120 /sys/fs/pstore/console-ramoops'" | tr -d '\000'
+```
 
 After the next boot:
 
@@ -599,16 +620,15 @@ After the next boot:
 adb shell "su -c 'cat /proc/kg8_reboot_trace'"
 ```
 
-prints the recorded stage, device index and name, raw register values, and the
-full index -> device-name list in the same order `device_shutdown()` walks
-(devices are shut down in reverse registration order).  Writing anything to
-the file clears the record:
+prints the recorded stage, device-name hash, every device whose name hash
+matches, raw register values, and the shutdown-capable devices in
+`device_shutdown()` order with their hashes.  Writing anything to the file
+clears the record:
 
 ```bash
 adb shell "su -c 'echo clear > /proc/kg8_reboot_trace'"
 ```
 
-If the phone hangs in a shutdown mode, force it off, boot the stock/previous
-kernel or the same build again and read `/proc/kg8_reboot_trace`: the stage
-byte says how far the kernel got and `dev_name` names the callback that never
-returned.
+If the phone hangs in a shutdown mode, force it off, boot the same build again
+and read `/proc/kg8_reboot_trace`: the stage byte says how far the kernel got
+and the hash identifies the device whose processing stopped.
