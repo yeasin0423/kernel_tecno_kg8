@@ -295,3 +295,52 @@ Also, to catch the silent hang (no panic output, log just stops after the
   a late_initcall).
 
 Remove `initcall_debug` from `repack_boot.py` once the phone boots.
+
+## Bootloop #4: `ipi_cpu_dvfs_rtask` busy loop starves `cpufreq_mutex` (fixed)
+
+With initcall tracing on, the fourth boot log ends with:
+
+```
+calling  _mt_cpufreq_pdrv_init+0x0/0x11c @ 1
+[Power/cpufreq] @@~ _mt_cpufreq_pdrv_init DVFS state = 1
+[Power/cpufreq] cluster_id = 0, cluster_cpuid = 0
+[Power/cpufreq] cluster_id = 1, cluster_cpuid = 6
+[Power/cpufreq] 5 6, 0, (1000, 750)      <- _mt_cpufreq_pdrv_probe()
+[Power/cpufreq] 5 6, 0, (1000, 750)      <- _mt_cpufreq_init(), cluster 0
+<no more output, no panic, watchdog reset ~10 s later>
+```
+
+`_mt_cpufreq_pdrv_init()` does `cpuhvfs_module_init()` right before
+`platform_driver_register()`, and that function starts a kthread named
+`ipi_cpu_dvfs_rtask` (`Ripi_cpu_dvfs_thread()` in `mtk_cpufreq_hybrid.c`).
+Its loop is supposed to block in `sspm_ipi_recv_wait()` / `mtk_ipi_recv()`
+or `wait_for_completion()`, but every one of those calls sits behind
+`USE_SSPM_VER_V1` / `USE_SSPM_VER_V2` / `CONFIG_MTK_TINYSYS_MCUPM_SUPPORT`,
+and **this tree never defines `USE_SSPM_VER_V1` anywhere** (the stock KG8
+kernel does: `dvfs_to_spm2_command`, `sspm_ipi_recv_registration_ex` and
+`sspm_ipi_recv_wait` are all present in `stock_vmlinux.elf`).  With none of
+the three defined, the thread's loop body has no blocking call at all: it
+spins at 100 % and calls `mutex_lock(&cpufreq_mutex)` /
+`mutex_unlock(&cpufreq_mutex)` on every iteration.
+
+The very next thing the late_initcall does after the second
+`_mt_cpufreq_get_cpu_level()` print is `cpufreq_lock(flags)` in
+`_mt_cpufreq_init()` — i.e. `mutex_lock(&cpufreq_mutex)`.  PID 1 loses the
+race against the spinning thread, sleeps on the mutex, the spinner steals it
+back, and the boot never advances; the watchdog resets the phone ~10 s later
+(which is why the console just stops without an oops, and why the last
+`dc_trim_thread` prints appear a few ms after the cpufreq ones).
+
+Fix: do not start `ipi_cpu_dvfs_rtask` when no CPU_DVFS IPI receiver is
+compiled in — the thread has nothing to receive in that configuration.
+`cpuhvfs_set_cluster_on_off()` is already a no-op in the same configuration,
+so behaviour is unchanged apart from the removed busy loop.
+
+Diagnostics added for this round (temporary, remove once the port boots):
+
+- `drivers/misc/kg8_bootdiag.c`: a delayed work dumps PID 1's stack
+  (`sched_show_task`) every 1.3 s while `system_state < SYSTEM_RUNNING`, so a
+  remaining silent hang shows where PID 1 is stuck instead of needing another
+  guess.  It prints one line and stops once userspace is reached.
+- `KG8CPUF:` checkpoints in `mtk_cpufreq_main.c` (`pdrv_init`, `probe`,
+  `_mt_cpufreq_init`) and `drivers/cpufreq/cpufreq.c` (`cpufreq_online`).

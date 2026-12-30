@@ -1227,7 +1227,9 @@ static int cpufreq_online(unsigned int cpu)
 	/* call driver. From then on the cpufreq must be able
 	 * to accept all calls to ->verify and ->setpolicy for this CPU
 	 */
+	pr_notice("KG8CPUF: online cpu=%u calling driver->init\n", cpu);
 	ret = cpufreq_driver->init(policy);
+	pr_notice("KG8CPUF: online cpu=%u driver->init ret=%d\n", cpu, ret);
 	if (ret) {
 		pr_debug("initialization failed\n");
 		goto out_free_policy;
@@ -1261,6 +1263,7 @@ static int cpufreq_online(unsigned int cpu)
 
 	if (cpufreq_driver->get && !cpufreq_driver->setpolicy) {
 		policy->cur = cpufreq_driver->get(policy->cpu);
+		pr_notice("KG8CPUF: online cpu=%u get cur=%u\n", cpu, policy->cur);
 		if (!policy->cur) {
 			pr_err("%s: ->get() failed\n", __func__);
 			goto out_exit_policy;
@@ -1309,18 +1312,22 @@ static int cpufreq_online(unsigned int cpu)
 
 	if (new_policy) {
 		ret = cpufreq_add_dev_interface(policy);
+		pr_notice("KG8CPUF: online cpu=%u interface ret=%d\n", cpu, ret);
 		if (ret)
 			goto out_exit_policy;
 
 		cpufreq_stats_create_table(policy);
 		cpufreq_times_create_policy(policy);
+		pr_notice("KG8CPUF: online cpu=%u stats done\n", cpu);
 
 		write_lock_irqsave(&cpufreq_driver_lock, flags);
 		list_add(&policy->policy_list, &cpufreq_policy_list);
 		write_unlock_irqrestore(&cpufreq_driver_lock, flags);
 	}
 
+	pr_notice("KG8CPUF: online cpu=%u init_policy\n", cpu);
 	ret = cpufreq_init_policy(policy);
+	pr_notice("KG8CPUF: online cpu=%u init_policy ret=%d\n", cpu, ret);
 	if (ret) {
 		pr_err("%s: Failed to initialize policy for cpu: %d (%d)\n",
 		       __func__, cpu, ret);
@@ -1332,6 +1339,7 @@ static int cpufreq_online(unsigned int cpu)
 	up_write(&policy->rwsem);
 
 	kobject_uevent(&policy->kobj, KOBJ_ADD);
+	pr_notice("KG8CPUF: online cpu=%u done\n", cpu);
 
 	/* Callback for handling stuff after policy is ready */
 	if (cpufreq_driver->ready)

@@ -1286,9 +1286,11 @@ static int _mt_cpufreq_init(struct cpufreq_policy *policy)
 		modify_kernel_opp_table_by_doe(opp_tbl_info->opp_tbl, p, id);
 #endif
 		p->cpu_level = lv;
+		pr_notice("KG8CPUF: init id=%d lv=%u\n", id, lv);
 
 		ret = _mt_cpufreq_setup_freqs_table(policy,
 				opp_tbl_info->opp_tbl, opp_tbl_info->size);
+		pr_notice("KG8CPUF: init setup_freqs ret=%d\n", ret);
 
 		policy->cpuinfo.max_freq = cpu_dvfs_get_max_freq(p);
 		policy->cpuinfo.min_freq = cpu_dvfs_get_min_freq(p);
@@ -1299,11 +1301,14 @@ static int _mt_cpufreq_init(struct cpufreq_policy *policy)
 #endif
 		p->freq_tbl = opp_tbl_m_info->opp_tbl_m;
 
+		pr_notice("KG8CPUF: init mutex_lock\n");
 		cpufreq_lock(flags);
+		pr_notice("KG8CPUF: init mutex_locked\n");
 		/* Sync p */
 		if (_mt_cpufreq_sync_opp_tbl_idx(p) >= 0)
 			if (p->idx_normal_max_opp == -1)
 				p->idx_normal_max_opp = p->idx_opp_tbl;
+		pr_notice("KG8CPUF: init sync_opp done\n");
 
 		/* use cur phy freq is better */
 		policy->cur = cpu_dvfs_get_cur_freq(p);
@@ -1313,6 +1318,8 @@ static int _mt_cpufreq_init(struct cpufreq_policy *policy)
 				p->idx_opp_ppm_base);
 		p->mt_policy = policy;
 		p->armpll_is_available = 1;
+		pr_notice("KG8CPUF: init cur=%u min=%u max=%u\n",
+			  policy->cur, policy->min, policy->max);
 
 		if (turbo_flag && !turbo_is_inited) {
 			turbo_is_inited = mt_cpufreq_turbo_config(id,
@@ -1347,10 +1354,13 @@ static int _mt_cpufreq_init(struct cpufreq_policy *policy)
 		cpuhvfs_set_cluster_on_off(arch_get_cluster_id(p->cpu_id), 1);
 #endif
 #endif
+		pr_notice("KG8CPUF: init unlock\n");
 		cpufreq_unlock(flags);
+		pr_notice("KG8CPUF: init unlocked\n");
 	}
 #ifdef ENABLE_DOE
 	srate_doe();
+	pr_notice("KG8CPUF: init srate_doe done\n");
 #endif
 	if (ret)
 		tag_pr_notice("failed to setup frequency table\n");
@@ -1666,11 +1676,13 @@ static int _mt_cpufreq_pdrv_probe(struct platform_device *pdev)
 #endif
 
 	FUNC_ENTER(FUNC_LV_MODULE);
+	pr_notice("KG8CPUF: probe entry\n");
 	/* init proc */
 	cpufreq_procfs_init();
 	_mt_cpufreq_aee_init();
 
 	ret = mt_cpufreq_regulator_map(pdev);
+	pr_notice("KG8CPUF: probe regulator_map ret=%u\n", ret);
 	if (ret)
 		tag_pr_notice("%s regulator map fail\n", __func__);
 
@@ -1711,11 +1723,14 @@ static int _mt_cpufreq_pdrv_probe(struct platform_device *pdev)
 		}
 #endif
 	}
-	cpufreq_register_driver(&_mt_cpufreq_driver);
+	pr_notice("KG8CPUF: probe calling cpufreq_register_driver\n");
+	ret = cpufreq_register_driver(&_mt_cpufreq_driver);
+	pr_notice("KG8CPUF: probe cpufreq_register_driver ret=%u\n", ret);
 	hp_online = cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE_DYN,
 						   "cpu_dvfs:online",
 						   cpuhp_cpufreq_online,
 						   cpuhp_cpufreq_offline);
+	pr_notice("KG8CPUF: probe cpuhp setup done\n");
 
 	for_each_cpu_dvfs(j, p) {
 		_sync_opp_tbl_idx(p);
@@ -1727,6 +1742,7 @@ static int _mt_cpufreq_pdrv_probe(struct platform_device *pdev)
 	}
 	mt_ppm_register_client(PPM_CLIENT_DVFS, &ppm_limit_callback);
 	pm_notifier(_mt_cpufreq_pm_callback, 0);
+	pr_notice("KG8CPUF: probe done\n");
 
 	FUNC_EXIT(FUNC_LV_MODULE);
 
@@ -1850,6 +1866,7 @@ static int __init _mt_cpufreq_pdrv_init(void)
 #endif
 
 	mt_cpufreq_dts_map();
+	pr_notice("KG8CPUF: pdrv_init dts_map done\n");
 
 #ifdef SINGLE_CLUSTER
 	cluster_num = (unsigned int)cpufreq_get_nr_clusters();
@@ -1870,6 +1887,7 @@ static int __init _mt_cpufreq_pdrv_init(void)
 
 #ifdef CONFIG_HYBRID_CPU_DVFS	/* before platform_driver_register */
 	ret = cpuhvfs_module_init();
+	pr_notice("KG8CPUF: pdrv_init cpuhvfs_module_init ret=%d\n", ret);
 #endif
 
 #ifndef CPU_DVFS_DT_REG
@@ -1882,7 +1900,9 @@ static int __init _mt_cpufreq_pdrv_init(void)
 	}
 #endif
 
+	pr_notice("KG8CPUF: pdrv_init platform_driver_register\n");
 	ret = platform_driver_register(&_mt_cpufreq_pdrv);
+	pr_notice("KG8CPUF: pdrv_init platform_driver_register ret=%d\n", ret);
 
 	if (ret) {
 		tag_pr_notice("fail to register cpufreq driver @ %s()\n",

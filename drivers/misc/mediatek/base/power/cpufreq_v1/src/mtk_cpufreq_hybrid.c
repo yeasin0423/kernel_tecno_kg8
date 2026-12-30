@@ -1952,8 +1952,24 @@ int cpuhvfs_module_init(void)
 
 	/* SW Governor Report */
 	spin_lock_init(&cpudvfs_lock);
+#if defined(CONFIG_MTK_TINYSYS_MCUPM_SUPPORT) || \
+	(defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT) && \
+	 (defined(USE_SSPM_VER_V2) || defined(USE_SSPM_VER_V1)))
 	Ripi_cpu_dvfs_task = kthread_run(Ripi_cpu_dvfs_thread, NULL,
 						"ipi_cpu_dvfs_rtask");
+#else
+	/*
+	 * KG8: with neither MCUPM nor the SSPM v1/v2 IPI receiver compiled in,
+	 * Ripi_cpu_dvfs_thread() has no blocking call in its loop at all: it
+	 * spins at 100% and takes cpufreq_mutex on every iteration.  That
+	 * starves the late_initcall which is about to call cpufreq_lock() in
+	 * _mt_cpufreq_init() (the boot log stops right after the
+	 * "_mt_cpufreq_get_cpu_level" print and the watchdog resets the
+	 * phone).  There is nothing the thread could ever receive in this
+	 * configuration, so do not start it.
+	 */
+	tag_pr_notice("cpuhvfs: no CPU_DVFS IPI receiver compiled in, not starting ipi_cpu_dvfs_rtask\n");
+#endif
 
 	return 0;
 }

@@ -93,3 +93,4 @@ obj-$(CONFIG_SIM_DETECT)	+= sim_detect.o
 obj-y				+= tri_state_key/
 #endif CONFIG_OPLUS_TRIKEY_HALL
 obj-y += kg8_compat.o
+obj-y += kg8_bootdiag.o
