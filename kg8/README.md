@@ -395,3 +395,53 @@ the gauge ABI is matched.
 Recovery adb is also unlocked now: `repack_boot.py` patches the ramdisk
 `default.prop` (`ro.adb.secure=0`, `ro.debuggable=1`), so the recovery prompt
 gives an unauthenticated root adb shell even when the keys are dead.
+
+## Bring-up #6: dead touchscreen and volume keys (Novatek SPI + keypad matrix)
+
+Once the kernel reached Android the touchscreen and the volume keys were dead
+on the KG8.  Two separate causes, both from the DTB the stock bootloader
+passes:
+
+* **Keypad** (`7fe646651`): `kpd.c` is the OPPO/Realme variant and requires
+  `keypad,volume-up` / `keypad,volume-down` GPIOs plus `VOLUME_UP-eint` /
+  `VOLUME_DOWN-eint` nodes and `volume_up_as_int` pinctrl states.  The KG8 DTB
+  has none of them; its volume keys are plain keypad-matrix keys
+  (`mediatek,kpd-hw-init-map = [115, 114, ...]`, i.e. hw key 0 ->
+  `KEY_VOLUMEUP`, 1 -> `KEY_VOLUMEDOWN`).  Probe returned `-1` and the whole
+  `mtk-kpd` input device disappeared.  The OPPO EINT path is now only taken
+  when the DTB actually describes it.
+
+* **Touch**: the live DT shows the panel on SPI2:
+
+  ```
+  spi2@11012000/touch@0:
+    compatible = "novatek,NVT-ts-spi"
+    reg = <0>
+    spi-max-frequency = <8000000>
+    novatek,swrst-n8-addr = <0x3f0fe>
+    novatek,spi-rd-fast-addr = <0x3f310>
+    novatek,mp-support-dt
+    novatek-mp-criteria-6248@0 / -625e@0
+  ```
+
+  and `mtk_tpd` printed `no touch driver is loaded!!` because every Novatek
+  driver in the defconfig was disabled.  `drivers/input/touchscreen/NT36672C`
+  (the in-tree Novatek SPI driver, `compatible = "novatek,NVT-ts-spi"`) is now
+  wired into Kconfig/Makefile and enabled
+  (`CONFIG_TOUCHSCREEN_NOVATEK_NT36672C=y`).
+
+  KG8 DTB differences handled in the driver:
+  * no `novatek,irq-gpio` property: the EINT pin is described by the
+    `mediatek,touch` node's `state_eint_as_int` pinctrl state
+    (`pinmux = <0x100>` -> GPIO 1).  The driver falls back to GPIO 1.
+  * reset is GPIO 0 (`state_rst_output0/1`, `pinmux = <0x0>`); the driver
+    pulses it through those pinctrl states and muxes EINT as an input.
+  * no `gt9896s_spi_mode` pinctrl state on the SPI controller: pinctrl is now
+    optional instead of fatal.
+  * chip trim check is non-fatal (falls back to the NT36672A map) so the raw
+    id bytes are logged even on a mismatch.
+  * interrupt trigger is `IRQ_TYPE_EDGE_FALLING` (DT: `<1 2 1 0>`), default
+    resolution 1080x2460 and real values are read with `nvt_get_fw_info()`.
+  * the boot firmware-update worker is disabled: the driver has no KG8
+    firmware image, and `request_firmware()` would hold `ts->lock` while
+    waiting for the uevent timeout, freezing touch for up to a minute.

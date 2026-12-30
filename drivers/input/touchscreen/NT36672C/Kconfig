@@ -10,3 +10,9 @@ config TOUCH_FW_MP_ONE
 	  To determine the novatek_firmware bin corresponding
 	  to lcm_name.
 endmenu
+
+config TOUCHSCREEN_NOVATEK_NT36672C
+	bool "Novatek NT36672C SPI touchscreen"
+	depends on SPI_MASTER
+	help
+	  Say Y here to enable the Novatek NT36672C SPI touchscreen driver.

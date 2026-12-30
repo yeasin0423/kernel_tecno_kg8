@@ -49,7 +49,8 @@
 //---INT trigger mode---
 //#define IRQ_TYPE_EDGE_RISING 1
 //#define IRQ_TYPE_EDGE_FALLING 2
-#define INT_TRIGGER_TYPE IRQ_TYPE_EDGE_RISING
+/* KG8 DTB: /touch interrupts = <1 IRQ_TYPE_EDGE_FALLING 1 0> */
+#define INT_TRIGGER_TYPE IRQ_TYPE_EDGE_FALLING
 
 //---GPIO pin mode---
 #define PINCTRL_STATE_SPI_DEFAULT   "gt9896s_spi_mode"
@@ -70,7 +71,7 @@
 
 //---Touch info.---
 #define TOUCH_DEFAULT_MAX_WIDTH 1080
-#define TOUCH_DEFAULT_MAX_HEIGHT 2400
+#define TOUCH_DEFAULT_MAX_HEIGHT 2460
 #define TOUCH_MAX_FINGER_NUM 10
 #define TOUCH_KEY_NUM 0
 #if TOUCH_KEY_NUM > 0

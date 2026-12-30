@@ -1005,7 +1005,17 @@ static int32_t nvt_parse_dt(struct device *dev)
 	NVT_LOG("novatek,reset-gpio=%d\n", ts->reset_gpio);
 #endif
 	ts->irq_gpio = of_get_named_gpio_flags(np, "novatek,irq-gpio", 0, &ts->irq_flags);
-	NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
+	/*
+	 * KG8 bring-up: the KG8 DTB touch@0 node has no novatek,irq-gpio
+	 * property; the EINT pin is described by the /touch node's
+	 * state_eint_as_int pinctrl state (pinmux 0x100 -> GPIO 1).
+	 */
+	if (ts->irq_gpio < 0) {
+		ts->irq_gpio = 1;
+		NVT_LOG("novatek,irq-gpio missing, using KG8 GPIO %d\n", ts->irq_gpio);
+	} else {
+		NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
+	}
 
 	ret = of_property_read_u32(np, "novatek,swrst-n8-addr", &SWRST_N8_ADDR);
 	if (ret) {
@@ -1063,8 +1073,15 @@ static int nvt_gpio_config(struct nvt_ts_data *ts)
 	if (gpio_is_valid(ts->irq_gpio)) {
 		ret = gpio_request_one(ts->irq_gpio, GPIOF_IN, "NVT-int");
 		if (ret) {
-			NVT_ERR("Failed to request NVT-int GPIO\n");
-			goto err_request_irq_gpio;
+			/*
+			 * KG8 bring-up: another (or the bootloader-owned)
+			 * consumer may already hold this pin; the EINT irq
+			 * still works through gpio_to_irq(), so don't abort
+			 * probe here.
+			 */
+			NVT_ERR("Failed to request NVT-int GPIO %d (%d), continuing\n",
+				ts->irq_gpio, ret);
+			ret = 0;
 		}
 	}
 
@@ -1485,6 +1502,50 @@ Description:
 return:
 	Executive outcomes. 0---succeed. negative---failed
 *******************************************************/
+/*
+ * KG8 bring-up: the KG8 DTB keeps the touch reset/EINT pins in the
+ * "mediatek,touch" node's pinctrl states instead of novatek,reset-gpio /
+ * novatek,irq-gpio properties.  Reset is GPIO 0 (state_rst_output0/1) and
+ * EINT is GPIO 1 (state_eint_as_int).  If the node or a state is missing we
+ * just continue: the bootloader may have left the pins muxed already.
+ */
+static void kg8_tp_pinctrl_reset_and_eint(void)
+{
+	struct device_node *np;
+	struct platform_device *pdev;
+	struct pinctrl *p;
+	struct pinctrl_state *s;
+
+	np = of_find_compatible_node(NULL, NULL, "mediatek,touch");
+	if (!np)
+		return;
+	pdev = of_find_device_by_node(np);
+	of_node_put(np);
+	if (!pdev)
+		return;
+
+	p = devm_pinctrl_get(&pdev->dev);
+	if (IS_ERR(p)) {
+		NVT_ERR("no pinctrl on mediatek,touch node (%ld)\n", PTR_ERR(p));
+		return;
+	}
+
+	/* hardware reset pulse on GPIO 0 */
+	s = pinctrl_lookup_state(p, "state_rst_output0");
+	if (!IS_ERR(s))
+		pinctrl_select_state(p, s);
+	msleep(10);
+	s = pinctrl_lookup_state(p, "state_rst_output1");
+	if (!IS_ERR(s))
+		pinctrl_select_state(p, s);
+	msleep(10);
+
+	/* mux GPIO 1 as EINT input */
+	s = pinctrl_lookup_state(p, "state_eint_as_int");
+	if (!IS_ERR(s))
+		pinctrl_select_state(p, s);
+}
+
 struct tag_videolfb {
 	u64 fb_base;
 	u32 islcmfound;
@@ -1573,30 +1634,30 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		goto err_gpio_config_failed;
 	}
 
-	/* get pinctrl handler from of node */
+	/* get pinctrl handler from of node (optional on KG8) */
 	nt36672_pinctrl = devm_pinctrl_get(
 		ts->client->controller->dev.parent);
 	if (IS_ERR_OR_NULL(nt36672_pinctrl)) {
-		NVT_ERR("Failed to get pinctrl handler[need confirm]");
+		NVT_LOG("no pinctrl on spi controller, skipping pinmux setup\n");
 		nt36672_pinctrl = NULL;
-		goto err_gpio_config_failed;
+	} else {
+		/* default spi mode */
+		nt36672_spi_mode_default = pinctrl_lookup_state(
+					nt36672_pinctrl, PINCTRL_STATE_SPI_DEFAULT);
+		if (IS_ERR_OR_NULL(nt36672_spi_mode_default)) {
+			NVT_LOG("no %s pinctrl state, skipping\n",
+				PINCTRL_STATE_SPI_DEFAULT);
+			nt36672_spi_mode_default = NULL;
+		} else {
+			ret = pinctrl_select_state(nt36672_pinctrl,
+						nt36672_spi_mode_default);
+			if (ret < 0)
+				NVT_ERR("Failed to select default pinstate, r:%d", ret);
+		}
 	}
 
-	/* default spi mode */
-	nt36672_spi_mode_default = pinctrl_lookup_state(
-				nt36672_pinctrl, PINCTRL_STATE_SPI_DEFAULT);
-	if (IS_ERR_OR_NULL(nt36672_spi_mode_default)) {
-		ret = PTR_ERR(nt36672_spi_mode_default);
-		NVT_ERR("Failed to get pinctrl state:%s, r:%d",
-				PINCTRL_STATE_SPI_DEFAULT, ret);
-		nt36672_spi_mode_default = NULL;
-		goto err_pinctrl_failed;
-	}
-
-	ret = pinctrl_select_state(nt36672_pinctrl,
-					nt36672_spi_mode_default);
-	if (ret < 0)
-		NVT_ERR("Failed to select default pinstate, r:%d", ret);
+	/* KG8: reset pulse + EINT mux via the mediatek,touch pinctrl states */
+	kg8_tp_pinctrl_reset_and_eint();
 
 	mutex_init(&ts->lock);
 	mutex_init(&ts->xbuf_lock);
@@ -1614,13 +1675,25 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	//---check chip version trim---
 	ret = nvt_ts_check_chip_ver_trim();
 	if (ret) {
-		NVT_ERR("chip is not identified\n");
-		ret = -EINVAL;
-		goto err_chipvertrim_failed;
+		/*
+		 * KG8 bring-up: keep going even when the chip id is not in the
+		 * Realme trim table; touch reporting does not use mmap.  The
+		 * raw id bytes are printed by nvt_ts_check_chip_ver_trim().
+		 */
+		NVT_ERR("chip is not identified, using NT36672A map fallback\n");
+		ts->mmap = &NT36672A_memory_map;
+		ts->carrier_system = NT36672A_hw_info.carrier_system;
+		ts->hw_crc = NT36672A_hw_info.hw_crc;
+		ret = 0;
 	}
 
 	ts->abs_x_max = TOUCH_DEFAULT_MAX_WIDTH;
 	ts->abs_y_max = TOUCH_DEFAULT_MAX_HEIGHT;
+
+	/* pick up the real panel resolution from the chip when possible */
+	if (nvt_get_fw_info())
+		NVT_ERR("nvt_get_fw_info failed, keeping %dx%d defaults\n",
+			ts->abs_x_max, ts->abs_y_max);
 
 	//---allocate input device---
 	ts->input_dev = input_allocate_device();
@@ -1687,7 +1760,12 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	}
 	//---set int-pin & request irq---
 	client->irq = gpio_to_irq(ts->irq_gpio);
-	if (client->irq) {
+	if (client->irq <= 0) {
+		NVT_ERR("invalid irq %d for gpio %d\n", client->irq, ts->irq_gpio);
+		ret = -EINVAL;
+		goto err_int_request_failed;
+	}
+	if (client->irq > 0) {
 		NVT_LOG("int_trigger_type=%d\n", ts->int_trigger_type);
 		ts->irq_enabled = true;
 		ret = request_threaded_irq(client->irq, NULL, nvt_ts_work_func,
@@ -1705,64 +1783,21 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 #endif
 
 #if BOOT_UPDATE_FIRMWARE
-	NVT_LOG("start to parse lcm name\n");
-	lcm_name = of_find_node_by_path("/chosen");
-	if (lcm_name) {
-		videolfb_tag = (struct tag_videolfb *)
-			of_get_property(lcm_name,
-			"atag,videolfb",
-			(int *)&size);
-		if (!videolfb_tag)
-			NVT_ERR("Invalid lcm name\n");
-			NVT_LOG("read lcm name : %s\n", videolfb_tag->lcmname);
-
-		#if defined(CONFIG_TOUCH_FW_MP_ONE)
-		if (strcmp("nt36672c_fhdp_dsi_vdo_auo_cphy_90hz_jdi_lcm_drv",
-			videolfb_tag->lcmname) == 0 ||
-			strcmp("nt36672c_fhdp_dsi_vdo_auo_cphy_90hz_jdi_hfp_lcm_drv",
-			videolfb_tag->lcmname) == 0)
-			strncpy(novatek_firmware, firmware_name_jdi, sizeof(firmware_name_jdi));
-		else if (strcmp("nt36672c_fhdp_dsi_vdo_auo_cphy_90hz_tianma_lcm_drv",
-			videolfb_tag->lcmname) == 0)
-			strncpy(novatek_firmware, firmware_name_tm, sizeof(firmware_name_tm));
-		else if (strcmp("nt36672c_fhdp_dsi_vdo_120hz_shenchao_lcm_drv",
-			videolfb_tag->lcmname) == 0 ||
-			strcmp("nt36672c_fhdp_dsi_vdo_90hz_shenchao_lcm_drv",
-			videolfb_tag->lcmname) == 0 ||
-			strcmp("nt36672c_fhdp_dsi_vdo_60hz_shenchao_lcm_drv",
-			videolfb_tag->lcmname) == 0)
-			strncpy(novatek_firmware, firmware_name, sizeof(firmware_name));
-		else
-			strncpy(novatek_firmware, firmware_name, sizeof(firmware_name));
-		#else
-		if (strcmp("nt36672c_fhdp_dsi_vdo_90hz_jdi_rt4801_lcm_drv",
-			videolfb_tag->lcmname) == 0 ||
-			strcmp("nt36672c_fhdp_dsi_vdo_cphy_90hz_jdi_rt4801_lcm_drv",
-			videolfb_tag->lcmname) == 0 ||
-			strcmp("nt36672c_fhdp_dsi_vdo_cphy_90hz_jdi_rt4801_hfp_lcm_drv",
-			videolfb_tag->lcmname) == 0)
-			strncpy(novatek_firmware, firmware_name_jdi, sizeof(firmware_name_jdi));
-		else if (strcmp("nt36672c_fhdp_dsi_vdo_cphy_90hz_tianma_rt4801_lcm_drv",
-			videolfb_tag->lcmname) == 0 ||
-			strcmp("nt36672c_fhdp_dsi_vdo_cphy_90hz_tianma_rt4801_hfp_lcm_drv",
-			videolfb_tag->lcmname) == 0)
-			strncpy(novatek_firmware, firmware_name_tm, sizeof(firmware_name_tm));
-		else
-			strncpy(novatek_firmware, firmware_name, sizeof(firmware_name));
-		#endif
-
-		NVT_LOG("nt36672c touch fw name : %s", BOOT_UPDATE_FIRMWARE_NAME);
-	} else
-		NVT_ERR("Can't find node: chose in dts");
-	nvt_fwu_worker = kthread_create_worker(0, "nvt_fwu_worker");
-	if (!nvt_fwu_worker) {
-		NVT_ERR("nvt_fwu_worker create kthread failed\n");
-		ret = -ENOMEM;
-		goto err_create_nvt_fwu_wq_failed;
-	}
-	kthread_init_delayed_work(&ts->nvt_fwu_dw, Boot_Update_Firmware);
-	kthread_queue_delayed_work(nvt_fwu_worker, &ts->nvt_fwu_dw, msecs_to_jiffies(14000));
-	NVT_LOG("start kthread_queue_delayed_work nt36672c\n");
+	/*
+	 * KG8 bring-up: never flash a foreign firmware image - the chip
+	 * already runs the stock KG8 firmware.  Point request_firmware() at
+	 * a name that does not exist so the boot update worker is a no-op.
+	 */
+	strncpy(novatek_firmware, "novatek_ts_fw_kg8.bin", sizeof(novatek_firmware) - 1);
+	novatek_firmware[sizeof(novatek_firmware) - 1] = '\0';
+	NVT_LOG("kg8 touch fw name : %s\n", novatek_firmware);
+	/*
+	 * KG8 bring-up: do not run the boot firmware update worker.  The
+	 * requested image does not exist, and request_firmware() would hold
+	 * ts->lock while waiting for the uevent timeout, freezing touch.
+	 */
+	nvt_fwu_worker = NULL;
+	NVT_LOG("kg8: boot fw update worker disabled\n");
 #endif
 
 	NVT_LOG("NVT_TOUCH_ESD_PROTECT is %d\n", NVT_TOUCH_ESD_PROTECT);
@@ -1907,7 +1942,8 @@ err_chipvertrim_failed:
 	nvt_gpio_deconfig(ts);
 err_gpio_config_failed:
 err_pinctrl_failed:
-	pinctrl_put(nt36672_pinctrl);
+	if (nt36672_pinctrl)
+		pinctrl_put(nt36672_pinctrl);
 	nt36672_pinctrl = NULL;
 err_spi_setup:
 err_ckeck_full_duplex:

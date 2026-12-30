@@ -99,6 +99,7 @@ tracked in [`kg8/README.md`](kg8/README.md):
 - [x] Stock config extracted, tree builds with clang r383902
 - [x] `boot.img` v2 repack tooling
 - [x] Boot test on device (boots to userspace; battery SOC is an OCV estimate, see `kg8/README.md` #5)
+- [ ] Touchscreen + volume keys working on device (see `kg8/README.md` #6)
 - [x] KG8 panel drivers (`nt36672c_fhdp_dsi_vdo_hx_sharp_kg8` / `tm_tm_kg8`), reconstructed from the stock kernel image
 - [ ] Novatek no-flash touch, RT9470D / HL7138 charger, Transsion fingerprint
 - [ ] Camera sensors (s5kgm1st, gc08a3, ov8856, gc02m1b, ov02b1b, gc6153)

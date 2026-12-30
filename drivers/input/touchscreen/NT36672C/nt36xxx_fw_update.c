@@ -965,6 +965,14 @@ int32_t nvt_update_firmware(char *firmware_name)
 {
 	int32_t ret = 0;
 
+	/*
+	 * KG8 bring-up: the chip already runs the stock KG8 firmware and the
+	 * driver has no KG8 image to flash; fail fast instead of blocking
+	 * on request_firmware() while holding ts->lock.
+	 */
+	if (firmware_name && strstr(firmware_name, "kg8"))
+		return -ENOENT;
+
 	// request bin file in "/etc/firmware"
 	ret = update_firmware_request(firmware_name);
 	if (ret) {
