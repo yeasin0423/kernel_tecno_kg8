@@ -296,57 +296,47 @@ Also, to catch the silent hang (no panic output, log just stops after the
 
 Remove `initcall_debug` from `repack_boot.py` once the phone boots.
 
-## Bootloop #4: silent hang inside `_mt_cpufreq_init()` (diagnosing)
+## Bootloop #4: `CSRAM_BASE` was wrong (c25 donor value), SSPM never saw the PVT table (fixed)
 
-Fifth log (with `KG8CPUF` checkpoints) narrows the hang down precisely:
+The sixth log (with `KG8IPI` checkpoints inside `sspm_ipi_send_sync()`) shows the
+hang is the SSPM CPU_DVFS IPI not being acked:
 
 ```
-calling  _mt_cpufreq_pdrv_init
-[Power/cpufreq] @@~ _mt_cpufreq_pdrv_init DVFS state = 1
-KG8CPUF: pdrv_init dts_map done
-KG8CPUF: pdrv_init cpuhvfs_module_init ret=0
-KG8CPUF: pdrv_init platform_driver_register
-[Power/cpufreq] 5 6, 0, (1000, 750)        <- probe -> _mt_cpufreq_get_cpu_level()
-KG8CPUF: probe entry
-KG8CPUF: probe regulator_map ret=0
-KG8CPUF: probe calling cpufreq_register_driver
-cpufreq: KG8CPUF: online cpu=0 calling driver->init
-[Power/cpufreq] 5 6, 0, (1000, 750)        <- init -> _mt_cpufreq_get_cpu_level()
-KG8CPUF: init id=0 lv=6
-KG8CPUF: init setup_freqs ret=0
-KG8CPUF: init mutex_lock
-KG8CPUF: init mutex_locked
-KG8CPUF: init sync_opp done
-KG8CPUF: init cur=1175000 min=500000 max=1800000
-<no more output, no panic, watchdog reset ~10 s later>
+KG8CPUF: probe sspm_ipi_inited=1
+KG8CPUF: spm2 cmd=1                      <- IPI_DVFS_INIT, acked after 37 polls
+KG8IPI: polling end ret=0 retries=1999963 ack=0
+...
+KG8CPUF: init set_cluster_on_off cpu=0
+KG8CPUF: spm2 cmd=2                      <- IPI_SET_CLUSTER_ON_OFF
+KG8IPI: mbox_send ret=0 mbox=0 slot=3
+KG8IPI: polling start                    <- never acked
+<reset>
 ```
 
-So PID 1 dies between the `policy->cur/min/max` assignment and
-`cpufreq_unlock()` in `_mt_cpufreq_init()`.  The remaining calls there are:
+The payload, mailbox slot, pin table and call arguments were all checked against
+the stock kernel (`dvfs_to_spm2_command`, `cpuhvfs_set_cluster_on_off`,
+`send_pintable[1]` are byte-identical), so the firmware was simply refusing to
+answer.  Reason: the PVT table it reads was written to the wrong address.
 
-1. the CCI block (`_mt_cpufreq_sync_opp_tbl_idx(&cpu_dvfs[MT_CPU_DVFS_CCI])`
-   -> `get_cur_phy_freq()` reading CCIPLL_CON1 / CKDIV1_CCI_CFG),
-2. `cpuhvfs_set_cluster_on_off()` -> `dvfs_to_spm2_command()`
-   -> `sspm_ipi_send_sync(IPI_ID_CPU_DVFS, IPI_OPT_POLLING, ...)`.
+`mtk_cpufreq_platform.h` still carried the donor (c25) value
+`CSRAM_BASE 0x00110C00`, while the KG8 device tree in the boot image describes
+`dvfsp@00110800` (`reg = <0x110800 0x1400>`), and stock vmlinux proves the
+firmware's table address: `cpuhvfs_pvt_tbl_create()` does
+`ioremap(0x110810, 0x240)` (i.e. `CSRAM_BASE + OFFS_TBL_S` with
+`CSRAM_BASE = 0x110800`).  With `0x110C00` the kernel wrote the table to
+`0x110C10`, the firmware read zeros at `0x110810`, and stopped acking
+`IPI_SET_CLUSTER_ON_OFF` (cmd=2).
 
-The previous hypothesis (that `USE_SSPM_VER_V1` is undefined and
-`ipi_cpu_dvfs_rtask` spins) was wrong: `src/Makefile` includes
-`mach/mt6768/Makefile`, which adds `-DUSE_SSPM_VER_V1` to `ccflags-y`, so
-the v1 SSPM code *is* compiled and the thread does block in
-`sspm_ipi_recv_wait()`.  That change was a no-op and is reverted.
+Fix: `CSRAM_BASE = 0x00110800` in the mt6768 cpufreq platform header (and the
+same address in the tree's `mt6768.dts` dvfsp node for consistency; the boot
+image uses the stock DTB, so the DTS change is only hygiene).  Verified in the
+rebuilt object: `ioremap(0x110810, 0x240)`, same as stock.
 
-Why a silent reset: the polling loop in `sspm_ipi_send_sync()` runs under
-`spin_lock_irqsave()`, so CPU 6 (where PID 1 runs) never schedules the
-`wdtk-6` watchdog kicker thread -> the watchdog resets the phone ~10 s later
-with no oops in the log.
+Also confirmed along the way: the `USE_SSPM_VER_V1` hypothesis from bootloop #3
+was wrong (`src/Makefile` -> `mach/mt6768/Makefile` adds `-DUSE_SSPM_VER_V1`),
+and the `ipi_cpu_dvfs_rtask` thread does block in `sspm_ipi_recv_wait()`.
 
-Instrumentation added for the next boot:
-
-- `KG8CPUF` prints around the CCI sync, the turbo check and
-  `cpuhvfs_set_cluster_on_off`, inside `_sync_opp_tbl_idx()` (PLL address,
-  computed frequency), inside `dvfs_to_spm2_command()` and around the
-  `sspm_ipi_send_sync()` polling loop (`KG8IPI:`).
-- `KG8CPUF: probe sspm_ipi_inited=...` before `cpuhvfs_set_init_sta()`.
-- `kg8_bootdiag.c` is now a `device_initcall` (it was a `late_initcall`
-  after the hanging one, so it never ran) and queues its delayed work on
-  CPU 0, dumping PID 1's stack every 0.9 s until userspace starts.
+Note for later: `sspm_ipi_send_sync()` polls up to 2,000,000 times (~3 s) with
+IRQs disabled before it gives up, which is longer than the bootloader's
+watchdog, so any missing SSPM ack still shows up as a silent reset rather than
+a timeout print.

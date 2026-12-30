@@ -57,7 +57,16 @@
 
 #define DVFSP_DT_NODE		"mediatek,mt6768-dvfsp"
 
-#define CSRAM_BASE		0x00110C00
+/*
+ * KG8: must match the DVFS CSRAM window the SSPM firmware uses, i.e. the
+ * stock device tree's "dvfsp@00110800" node (reg 0x110800, 0x1400 bytes).
+ * This was taken from the c25 donor tree, which puts the window at
+ * 0x110C00; with that value cpuhvfs_pvt_tbl_create() writes the PVT table
+ * to 0x110C10 while the SSPM firmware reads it at 0x110810 (verified
+ * against stock vmlinux: ioremap(0x110810, 0x240)), so the firmware saw an
+ * all-zero table and stopped acking IPI_DVFS_INIT/CLUSTER_ON_OFF.
+ */
+#define CSRAM_BASE		0x00110800
 #define CSRAM_SIZE		0x1400		/* 5K bytes */
 
 #define DVFS_LOG_NUM		150
