@@ -423,12 +423,11 @@ static int really_probe(struct device *dev, struct device_driver *drv)
 
 	atomic_inc(&probe_count);
 #ifdef CONFIG_MT6358_MISC
-	if (kg8_shutdown_wait) {
-		kg8_probe_begin(dev);
+	kg8_probe_begin(dev);
+	if (kg8_shutdown_wait)
 		pr_err("kg8_tr: really_probe enter %s (hash 0x%02x, probe_count=%d)\n",
 		       kg8_probe_name, kg8_probe_hash,
 		       atomic_read(&probe_count));
-	}
 #endif
 	pr_debug("bus: '%s': %s: probing driver %s with device %s\n",
 		 drv->bus->name, __func__, drv->name, dev_name(dev));
@@ -552,6 +551,7 @@ done:
 	if (kg8_shutdown_wait)
 		pr_err("kg8_tr: really_probe exit %s (hash 0x%02x)\n",
 		       kg8_probe_name, kg8_probe_hash);
+	kg8_probe_name[0] = '\0';
 #endif
 	atomic_dec(&probe_count);
 	wake_up(&probe_waitqueue);
@@ -755,11 +755,10 @@ static void __device_attach_async_helper(void *_dev, async_cookie_t cookie)
 	};
 
 #ifdef CONFIG_MT6358_MISC
-	if (kg8_shutdown_wait) {
-		kg8_probe_begin(dev);
+	kg8_probe_begin(dev);
+	if (kg8_shutdown_wait)
 		pr_err("kg8_tr: async attach enter %s (hash 0x%02x)\n",
 		       kg8_probe_name, kg8_probe_hash);
-	}
 #endif
 	device_lock(dev);
 
@@ -780,6 +779,7 @@ static void __device_attach_async_helper(void *_dev, async_cookie_t cookie)
 	if (kg8_shutdown_wait)
 		pr_err("kg8_tr: async attach exit %s (hash 0x%02x)\n",
 		       kg8_probe_name, kg8_probe_hash);
+	kg8_probe_name[0] = '\0';
 #endif
 	put_device(dev);
 }
