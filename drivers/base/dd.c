@@ -433,7 +433,17 @@ static int really_probe(struct device *dev, struct device_driver *drv)
 		 drv->bus->name, __func__, drv->name, dev_name(dev));
 	if (!list_empty(&dev->devres_head)) {
 		dev_crit(dev, "Resources present before probing\n");
-		return -EBUSY;
+		/*
+		 * This early return used to bypass the atomic_dec(&probe_count)
+		 * at the done: label.  A single device with leftover devres
+		 * resources therefore leaked probe_count forever, and the next
+		 * wait_for_device_probe() (device_shutdown) blocked on
+		 * probe_count == 0.  Fall through to done: so the count is
+		 * balanced and probe_waitqueue is woken, while still returning
+		 * -EBUSY as before.
+		 */
+		ret = -EBUSY;
+		goto done;
 	}
 
 re_probe:
