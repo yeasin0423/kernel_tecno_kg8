@@ -5,9 +5,8 @@
 # 4.14.186-g911263112f80-dirty, clang r383902) and adjusted for this tree:
 #   - LOCALVERSION matches stock vermagic so vendor modules keep the same
 #     version string
-#   - CUSTOM_KERNEL_LCM points at the closest in-tree nt36672c 60Hz vdo panel
-#     until the KG8 panel driver (nt36672c_fhdp_dsi_vdo_hx_sharp_kg8 /
-#     nt36672c_fhdp_dsi_vdo_tm_tm_kg8) is ported
+#   - CUSTOM_KERNEL_LCM lists the two KG8 panels (nt36672c_fhdp_dsi_vdo_hx_sharp_kg8
+#     and nt36672c_fhdp_dsi_vdo_tm_tm_kg8), reconstructed from the stock kernel image
 #   - camera sensor list disabled (drivers not in this tree yet)
 #   - appended-DTB image disabled (KG8 DTB lives in dtbo/boot header)
 #
@@ -5312,7 +5311,7 @@ CONFIG_SBITMAP=y
 # CONFIG_STRING_SELFTEST is not set
 CONFIG_LOCALVERSION="-g911263112f80-dirty"
 # CONFIG_LOCALVERSION_AUTO is not set
-CONFIG_CUSTOM_KERNEL_LCM="nt36672c_fhdp_dsi_vdo_60hz_shenchao"
+CONFIG_CUSTOM_KERNEL_LCM="nt36672c_fhdp_dsi_vdo_hx_sharp_kg8 nt36672c_fhdp_dsi_vdo_tm_tm_kg8"
 CONFIG_CUSTOM_KERNEL_IMGSENSOR=""
 CONFIG_CUSTOM_KERNEL_CAM_CAL_DRV=""
 CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE_NAMES=""

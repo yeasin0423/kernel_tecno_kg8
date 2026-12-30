@@ -36,7 +36,7 @@ Derived from the stock config (IKCONFIG, 4279 options) with these changes:
 |---|---|
 | `CONFIG_LOCALVERSION="-g911263112f80-dirty"` | keeps vermagic identical to stock so vendor `.ko` modules have a chance to load |
 | `# CONFIG_LOCALVERSION_AUTO is not set` | otherwise git SHA is appended to the version |
-| `CONFIG_CUSTOM_KERNEL_LCM="nt36672c_fhdp_dsi_vdo_60hz_shenchao"` | placeholder: closest in-tree nt36672c 60Hz vdo 1080x2400 panel; KG8's own panel drivers do not exist in this tree yet |
+| `CONFIG_CUSTOM_KERNEL_LCM="nt36672c_fhdp_dsi_vdo_hx_sharp_kg8 nt36672c_fhdp_dsi_vdo_tm_tm_kg8"` | the two KG8 panels, reconstructed from the stock kernel image (see below) |
 | `CONFIG_CUSTOM_KERNEL_IMGSENSOR=""` | none of the KG8 sensor drivers are in this tree yet |
 | `CONFIG_CUSTOM_KERNEL_CAM_CAL_DRV=""` | camera calibration EEPROM drivers missing |
 | appended DTB disabled | KG8 DTB/DTBO comes from `dtbo`/boot header, not appended to the kernel |
@@ -112,16 +112,82 @@ must match to load. Expect them to fail with "disagrees about version of
 symbol" until the config/compiler match is close; Wi-Fi/BT/GPS will not work in
 the first builds. The kernel itself is monolithic (only 4 `=m` options in stock).
 
+## KG8 panel drivers (reconstructed from the stock kernel)
+
+The stock `boot.img` kernel is not stripped: `stock_vmlinux.elf` has 55k
+symbols, including the two KG8 panel drivers. Everything device specific was
+read out of it instead of guessed:
+
+| Item | hx_sharp_kg8 | tm_tm_kg8 |
+|---|---|---|
+| DSI mode | `SYNC_PULSE_VDO_MODE` | `BURST_VDO_MODE` |
+| Resolution | 1080x2460 | 1080x2460 |
+| vsa / vbp / vfp | 10 / 10 / 54 | 4 / 32 / 32 |
+| hsa / hbp / hfp | 12 / 51 / 21 | 4 / 20 / 25 |
+| PLL_CLOCK | 569 MHz | 552 MHz |
+| HS_TRAIL | 0x00 | 0x0F |
+| ESD check | disabled | enabled (0x0A == 0x9C) |
+| Init table | 222 entries | 385 entries |
+| Suspend | 0x3A=0x04, 0x10, 120 ms | 0x28, 0x10, 120 ms |
+
+How it was recovered (all from `stock_vmlinux.elf`):
+
+- `lcm_init()` of each panel walks a fixed-stride command table
+  (`{u32 cmd; u8 count; u8 para[]}`, stride 0x80 for hx_sharp, 0x48 for
+  tm_tm, 0xFFFC = delay, 0xFFFD = end) — the tables were dumped verbatim and
+  emitted as `struct LCM_setting_table`.
+- `lcm_get_params()` writes the DSI timings / PLL clock / physical size
+  (69 x 157 mm) directly into `struct LCM_PARAMS`; the stores were decoded
+  against the field offsets of this tree's `LCM_PARAMS`.
+- `lcm_init_power()` enables the LCD bias pins (ENP -> ENN) and programs the
+  OCP2130 bias IC on I2C 0x3e (`0x00=0x12, 0x01=0x12, 0x03=0x33, 0xFF=0x80`)
+  through `_lcm_i2c_client`; `lcm_suspend_power()` turns ENN/ENP off.
+- `lcm_init()`/`lcm_resume()` do the reset pulse through the DT pinctrl
+  states (high 5 ms, low 5 ms, high 15 ms) and then push the init table;
+  `lcm_compare_id()` returns 1 on both panels (no ID check in stock).
+
+Drivers live in `drivers/misc/mediatek/lcm/nt36672c_fhdp_dsi_vdo_{hx_sharp,tm_tm}_kg8/`.
+
 ## Roadmap
 
 1. **Boot test** — flash `out/boot-kg8.img`, capture `dmesg` via adb/UART.
-2. **Display** — port `nt36672c_fhdp_dsi_vdo_hx_sharp_kg8` and
-   `..._tm_tm_kg8` (1080x2460) from the C25 `nt36672c_fhdp_dsi_vdo_60hz_shenchao`
-   template; adapt timings (vfp/vbp to reach 2460) and init sequence.
-3. **Touch** — Novatek NT36xxx no-flash (SPI) + Synaptics TCM.
+2. **Display** — [x] both KG8 panel drivers reconstructed from the stock
+   kernel image and wired into `CONFIG_CUSTOM_KERNEL_LCM`.
+3. **Touch** — Novatek NT36xxx no-flash (SPI) + Synaptics TCM. The DTBO
+   (`fragment@17`) binds `novatek,NVT-ts-spi` with `novatek,swrst-n8-addr`,
+   `novatek,spi-rd-fast-addr`, `novatek,mp-support-dt`; the base DTB has a
+   `mediatek,touch` node and the DTBO overlays `tpd-resolution`,
+   `tpd-max-touch-num` and the `state_eint_*`/`state_rst_*` pinctrl states, so
+   the stock driver is the MTK-tpd integrated Novatek no-flash driver
+   (`TOUCHSCREEN_MTK_NT36xxx_NOFLASH_COMMON`, symbols `nvt_*` plus
+   `CTP_SPI_READ/WRITE`). This tree only has the standalone
+   `drivers/input/touchscreen/NT36672C` driver (same Novatek core, but it
+   wants `novatek,reset-gpio` / `novatek,irq-gpio` which the KG8 DTBO does not
+   provide) and the I2C-only MTK `NT36xxx` driver. Next step is either a
+   mtk_tpd glue around the Novatek no-flash core or teaching the standalone
+   driver to take its reset/irq from the mtk_tpd pinctrl states.
 4. **Charging** — RT9470D (adapt `rt9471.c`) and HL7138.
 5. **Fingerprint** — `tran_fp` (silead / sunwave) glue + SPI.
 6. **Cameras** — s5kgm1st, gc08a3, ov8856ff, gc02m1b, ov02b1b, gc6153.
 7. **Transsion bits** — `TRAN_*` configs, `F2FS_TRAN_GC`, `tran_gc` mount flag
    (either port the f2fs hook or strip the flag from the ramdisk fstab).
 8. **Vendor modules** — align vermagic/symbol CRCs or build in-tree equivalents.
+
+## Other Transsion (Tecno / Infinix / itel) sources checked
+
+There is no published kernel source for KG8 / H698, and no sibling Transsion
+MT6768 Android 11 tree either:
+
+- Infinix open-source site (`opensource.dev.infinixmobility.com`) only serves
+  Android 15 kernels (MT6769 / MT6878 / MT6897); nothing from the Android 11
+  MT6768 generation.
+- `modking0091-netizen/android_kernel_infinix_x6812` (Infinix Hot 12, X6812)
+  is itself a community port of the same Realme C25 OSS tree used as the base
+  here (identical `drivers/misc/mediatek/lcm` layout, `MT6382_BDG=y`,
+  `nt36672c_fhdp_dsi_vdo_60hz_wo_dsc_shenchao`) — no Transsion code.
+- `Zy0x/android_kernel_infinix_mt6781_4.14` (Infinix X698) is an MT6785
+  Oplus/MTK tree (Oplus touchscreen stack, `nt36672c_*_shenchao` panels) —
+  useful as a Novatek driver reference only.
+- KG8's own kernel config is the only Transsion artefact available, and the
+  stock `vmlinux` still carries full symbols, which is why the panel drivers
+  above were reconstructed from it rather than ported from a sibling.

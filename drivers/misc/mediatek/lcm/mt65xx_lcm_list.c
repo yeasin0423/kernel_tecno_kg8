@@ -1341,6 +1341,14 @@ struct LCM_DRIVER *lcm_driver_list[] = {
 	&nt36672c_fhdp_dsi_vdo_60hz_shenchao_lcm_drv,
 #endif
 
+#if defined(NT36672C_FHDP_DSI_VDO_HX_SHARP_KG8)
+	&nt36672c_fhdp_dsi_vdo_hx_sharp_kg8_lcm_drv,
+#endif
+
+#if defined(NT36672C_FHDP_DSI_VDO_TM_TM_KG8)
+	&nt36672c_fhdp_dsi_vdo_tm_tm_kg8_lcm_drv,
+#endif
+
 #if defined(NT36672C_FHDP_DSI_VDO_90HZ_SHENCHAO)
 	&nt36672c_fhdp_dsi_vdo_90hz_shenchao_lcm_drv,
 #endif
