@@ -445,3 +445,31 @@ passes:
   * the boot firmware-update worker is disabled: the driver has no KG8
     firmware image, and `request_firmware()` would hold `ts->lock` while
     waiting for the uevent timeout, freezing touch for up to a minute.
+
+## Bring-up #7: bootloop in nvt_ts_probe (missing of_platform.h)
+
+The touchscreen commit crashed the bootloader-to-kernel handoff: the phone
+showed the OEM logo for ~3 s and reset.  Ramoops showed the panic in
+`nvt_ts_probe`:
+
+```
+Unable to handle kernel paging request at virtual address 79eaea58
+pc : pinctrl_dt_to_map+0x30/0x30c
+lr : create_pinctrl+0x70/0x458
+...
+ nvt_ts_probe+0x4b0/0xf64
+```
+
+`kg8_tp_pinctrl_reset_and_eint()` calls `of_find_device_by_node()`, but
+`nt36xxx.c` never included `<linux/of_platform.h>`.  With `KCFLAGS=-w` the
+implicit `int of_find_device_by_node()` declaration was silent, so clang
+truncated the returned `struct platform_device *` to 32 bits (`cbz w0` /
+`sxtw x8, w0`) before passing `&pdev->dev` to `devm_pinctrl_get()`.  The low
+32 bits of the device pointer (0x79eae810) then faulted when
+`pinctrl_dt_to_map()` read `dev->of_node`.
+
+`nt36xxx.c` now includes `<linux/of_platform.h>` and
+`<linux/pinctrl/consumer.h>`; the generated code is `cbz x0` /
+`add x0, x0, #0x10`.  The object file was also compiled with
+`-Werror=implicit-function-declaration` to make sure no other call in the
+driver relies on an implicit prototype.
