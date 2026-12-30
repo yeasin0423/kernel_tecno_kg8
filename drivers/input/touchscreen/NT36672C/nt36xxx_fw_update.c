@@ -1027,27 +1027,48 @@ Description:
 return:
 	n.a.
 *******************************************************/
-void Boot_Update_Firmware(struct kthread_work *work)
-{
-	char *lcm = NULL;
+/*
+ * Exact stock nvt_choose_fw() mapping (verified in stock_vmlinux.elf):
+ * these five LCM names load novatek_ts_fw_01.bin, every other panel
+ * (including nt36672c_fhdp_dsi_vdo_hx_sharp_kg8) loads novatek_ts_fw.bin.
+ * The previous code had the two images swapped.
+ */
+static const char * const kg8_fw01_lcm[] = {
+	"nt36525b_hdp_dsi_vdo_txd_inx_lc7",
+	"nt36672c_fhdp_dsi_vdo_dsc_tm_tm_x6812",
+	"nt36672c_fhdp_dsi_vdo_tm_tm_x6812c",
+	"nt36672c_fhdp_dsi_vdo_dsc_tm_tm_ch6n",
+	"nt36672c_fhdp_dsi_vdo_tm_tm_kg8",
+};
 
-	/*
-	 * Mirror stock nvt_choose_fw(): pick the image from the LCM name.
-	 * This runs from the delayed worker, when mtkfb has parsed the
-	 * videolfb tag and userspace has mounted /vendor/firmware.
-	 */
+void kg8_choose_fw_name(void)
+{
+	const char *lcm = NULL;
+	const char *fw = "novatek_ts_fw.bin";
+	int i;
+
 #ifdef CONFIG_MTK_FB
 	lcm = mtkfb_find_lcm_driver();
 #endif
-	if (lcm && !strcmp(lcm, "nt36672c_fhdp_dsi_vdo_tm_tm_kg8"))
-		strncpy(novatek_firmware, "novatek_ts_fw.bin",
-			sizeof(novatek_firmware) - 1);
-	else
-		strncpy(novatek_firmware, "novatek_ts_fw_01.bin",
-			sizeof(novatek_firmware) - 1);
+	for (i = 0; lcm && i < (int)ARRAY_SIZE(kg8_fw01_lcm); i++) {
+		if (!strcmp(lcm, kg8_fw01_lcm[i])) {
+			fw = "novatek_ts_fw_01.bin";
+			break;
+		}
+	}
+	strncpy(novatek_firmware, fw, sizeof(novatek_firmware) - 1);
 	novatek_firmware[sizeof(novatek_firmware) - 1] = '\0';
-	kg8_log("fw worker: lcm=%s fw=%s\n", lcm ? lcm : "(null)",
+	kg8_log("fw choose: lcm=%s fw=%s\n", lcm ? lcm : "(null)",
 		novatek_firmware);
+}
+
+void Boot_Update_Firmware(struct kthread_work *work)
+{
+	/*
+	 * Runs from the delayed worker, when mtkfb has parsed the videolfb
+	 * tag and userspace has mounted /vendor/firmware.
+	 */
+	kg8_choose_fw_name();
 
 	kg8_log("boot fw worker running\n");
 	mutex_lock(&ts->lock);

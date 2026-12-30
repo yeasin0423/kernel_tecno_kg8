@@ -220,6 +220,7 @@ extern void nvt_extra_proc_deinit(void);
 #if BOOT_UPDATE_FIRMWARE
 static struct kthread_worker *nvt_fwu_worker;
 extern void Boot_Update_Firmware(struct kthread_work *work);
+extern void kg8_choose_fw_name(void);
 #endif
 
 #endif				/* _LINUX_NVT_TOUCH_H */

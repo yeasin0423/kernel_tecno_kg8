@@ -1370,6 +1370,7 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	/* ESD protect by WDT */
 	if (nvt_wdt_fw_recovery(point_data)) {
 		NVT_ERR("Recover for fw reset, %02X\n", point_data[1]);
+		kg8_choose_fw_name();
 		nvt_update_firmware(BOOT_UPDATE_FIRMWARE_NAME);
 		goto XFER_ERROR;
 	}
@@ -1942,9 +1943,8 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 #if BOOT_UPDATE_FIRMWARE
 	/*
 	 * KG8: the NT36675 is a no-flash part; its firmware must be loaded from
-	 * /vendor/firmware on every boot.  Mirror the stock nvt_choose_fw():
-	 * the KG8 Tianma panel uses novatek_ts_fw.bin, everything else uses
-	 * novatek_ts_fw_01.bin.
+	 * /vendor/firmware on every boot.  Boot_Update_Firmware() picks the
+	 * image exactly like stock nvt_choose_fw() (see kg8_choose_fw_name()).
 	 */
 	{
 		/*
@@ -2355,6 +2355,7 @@ static int32_t nvt_ts_resume(struct device *dev)
 #if NVT_TOUCH_SUPPORT_HW_RST
 	gpio_set_value(ts->reset_gpio, 1);
 #endif
+	kg8_choose_fw_name();
 	if (nvt_update_firmware(BOOT_UPDATE_FIRMWARE_NAME)) {
 		NVT_ERR("download firmware failed, ignore check fw state\n");
 	} else {
