@@ -342,3 +342,56 @@ Note for later: `sspm_ipi_send_sync()` polls up to 2,000,000 times (~3 s) with
 IRQs disabled before it gives up, which is longer than the bootloader's
 watchdog, so any missing SSPM ack still shows up as a silent reset rather than
 a timeout print.
+
+## Bootloop #5: GM3 gauge ABI mismatch -> `capacity = -1` -> SystemUI crash loop (fixed with OCV fallback)
+
+After #4 the kernel boots all the way through the boot animation, then SystemUI
+restarts in a loop and the bootloader eventually parks the phone in recovery
+("Cannot load Android system", repeated failed-boot counter in `misc`; the
+device is fine, `Try again` / `fastboot erase misc` clears it).
+
+The logcat of the failing boot shows the real crash:
+
+```
+FATAL EXCEPTION: main
+Process: com.android.systemui, PID: 6627
+java.lang.IllegalArgumentException: cannot make glyph from char (-)
+    at ...BatteryViewModel$Companion.glyphRepresentation
+```
+
+and `/sys/class/power_supply/battery/capacity` reads `-1`, so SystemUI formats
+the battery percentage as `-1` and the status-bar glyph parser dies on the `-`.
+
+Why `-1`: the vendor `fuelgauged` daemon (from the KG8 Android 11 vendor
+partition) refuses to talk to this tree's GM3 gauge driver, which comes from the
+newer Realme C25 OSS release:
+
+```
+[fr] data len:764 custom data length = 0
+fg_daemon_get_data type:0, tsize:14820 size:2048 ...
+size is different 39020 14820
+MTK_FG: GM3[fgauge_version_check]FG Version not match =>
+    cmds:88 87 table:764 664 kcmds:16 14 get:12 10,set:1016 1016
+```
+
+i.e. kernel `FG_DAEMON_CMD_FROM_USER_NUMBER` = 88 vs daemon 87,
+`sizeof(fg_cust_data)` = 764 vs 664, `FG_KERNEL_CMD_FROM_USER_NUMBER` = 16 vs
+14, `FG_GET_MAX` = 12 vs 10, and the battery table blob is 39020 vs 14820 bytes.
+The daemon bails, never sends `FG_DAEMON_CMD_SET_KERNEL_UISOC`, `gm.ui_soc`
+stays `-1` (its init value) and `battery_main.BAT_CAPACITY` keeps its `-1`
+default, so healthd reports `battery l=-1`.
+
+Matching the old ABI properly needs the KG8-era gauge headers (not available),
+so `mtk_battery.c` now has a bring-up fallback: when `gm.ui_soc < 0` and no
+fixed UI SOC is set, `kg8_apply_fallback_soc()` estimates SOC from the battery
+voltage (IR-compensated with the measured current, piecewise-linear OCV curve)
+and writes it to `gm.ui_soc`, `gm.soc` and `battery_main.BAT_CAPACITY`.  It is
+called from `battery_get_property(CAPACITY)` and `battery_update()`.
+
+Known limitation: capacity is a voltage estimate, so the percentage moves in
+coarse steps and charging termination/full detection sees that estimate until
+the gauge ABI is matched.
+
+Recovery adb is also unlocked now: `repack_boot.py` patches the ramdisk
+`default.prop` (`ro.adb.secure=0`, `ro.debuggable=1`), so the recovery prompt
+gives an unauthenticated root adb shell even when the keys are dead.

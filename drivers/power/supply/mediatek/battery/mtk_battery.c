@@ -507,6 +507,65 @@ int check_cap_level(int uisoc)
 		return POWER_SUPPLY_CAPACITY_LEVEL_UNKNOWN;
 }
 
+/*
+ * KG8 bring-up: the stock KG8 (Android 11) vendor fuelgauged daemon refuses to
+ * talk to this tree's GM3 gauge ABI - it reports
+ *   FG Version not match => cmds:88 87 table:764 664 kcmds:16 14 get:12 10
+ * (the Realme C25 OSS gauge driver is a newer revision than the one the KG8
+ * vendor daemon was built for).  It therefore never sends
+ * FG_DAEMON_CMD_SET_KERNEL_UISOC, gm.ui_soc stays -1, healthd reports
+ * capacity -1 and SystemUI crashes with
+ *   IllegalArgumentException: cannot make glyph from char (-)
+ * in a loop.  Until the gauge ABI is matched, derive a rough SOC from the
+ * battery voltage so userspace gets a sane capacity.
+ */
+static const struct {
+	int mv;
+	int soc;
+} kg8_ocv_curve[] = {
+	{ 4300, 100 }, { 4250, 97 }, { 4200, 93 }, { 4150, 88 },
+	{ 4100, 82 }, { 4050, 75 }, { 4000, 66 }, { 3950, 57 },
+	{ 3900, 48 }, { 3850, 39 }, { 3800, 30 }, { 3750, 22 },
+	{ 3700, 15 }, { 3650, 9 }, { 3600, 5 }, { 3500, 2 },
+	{ 3400, 0 },
+};
+
+static int kg8_fallback_soc(void)
+{
+	int vbat = battery_get_bat_voltage();		/* mV */
+	int cur = battery_get_bat_current() / 10;	/* mA, >0 charging */
+	int ocv = vbat - (cur * 50) / 1000;		/* 50 mOhm IR comp */
+	int i;
+
+	if (ocv >= kg8_ocv_curve[0].mv)
+		return 100;
+
+	for (i = 1; i < (int)ARRAY_SIZE(kg8_ocv_curve); i++) {
+		if (ocv >= kg8_ocv_curve[i].mv) {
+			int dv = kg8_ocv_curve[i - 1].mv - kg8_ocv_curve[i].mv;
+			int ds = kg8_ocv_curve[i - 1].soc - kg8_ocv_curve[i].soc;
+
+			return kg8_ocv_curve[i].soc +
+				(ocv - kg8_ocv_curve[i].mv) * ds / dv;
+		}
+	}
+
+	return 0;
+}
+
+static void kg8_apply_fallback_soc(void)
+{
+	int soc;
+
+	if (gm.ui_soc >= 0 || gm.fixed_uisoc != 0xffff)
+		return;
+
+	soc = kg8_fallback_soc();
+	gm.ui_soc = soc;
+	gm.soc = soc;
+	battery_main.BAT_CAPACITY = soc;
+}
+
 void battery_update_psd(struct battery_data *bat_data)
 {
 	bat_data->BAT_batt_vol = battery_get_bat_voltage();
@@ -542,6 +601,7 @@ static int battery_get_property(struct power_supply *psy,
 		val->intval = gm.bat_cycle;
 		break;
 	case POWER_SUPPLY_PROP_CAPACITY:
+		kg8_apply_fallback_soc();
 		if (gm.fixed_uisoc != 0xffff)
 			val->intval = gm.fixed_uisoc;
 		else
@@ -727,6 +787,8 @@ void battery_update(struct battery_data *bat_data)
 
 	if (is_fg_disabled())
 		bat_data->BAT_CAPACITY = 50;
+
+	kg8_apply_fallback_soc();
 
 	power_supply_changed(bat_psy);
 }
