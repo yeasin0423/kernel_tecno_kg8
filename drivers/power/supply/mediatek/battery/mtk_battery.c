@@ -553,14 +553,25 @@ static int kg8_fallback_soc(void)
 	return 0;
 }
 
+static bool kg8_fallback_active;
+
 static void kg8_apply_fallback_soc(void)
 {
 	int soc;
 
-	if (gm.ui_soc >= 0 || gm.fixed_uisoc != 0xffff)
+	if (gm.fixed_uisoc != 0xffff)
+		return;
+	/*
+	 * Only fall back while the vendor gauge has not supplied a value.
+	 * Once the fallback has run, keep refreshing it from voltage/current:
+	 * the gauge ABI mismatch is permanent, so returning early on
+	 * gm.ui_soc >= 0 froze the percentage at its first estimate.
+	 */
+	if (gm.ui_soc >= 0 && !kg8_fallback_active)
 		return;
 
 	soc = kg8_fallback_soc();
+	kg8_fallback_active = true;
 	gm.ui_soc = soc;
 	gm.soc = soc;
 	battery_main.BAT_CAPACITY = soc;
