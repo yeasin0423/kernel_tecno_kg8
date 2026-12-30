@@ -27,8 +27,8 @@ export CLANG_TRIPLE=aarch64-linux-gnu-
 export CROSS_COMPILE=aarch64-linux-gnu-
 export KCFLAGS="${KCFLAGS:--w}"
 # Without LOCALVERSION being set (even to empty), scripts/setlocalversion appends
-# "+" to the release string when CONFIG_LOCALVERSION_AUTO is off, which would
-# make the vermagic differ from the stock kernel.
+# "+" to the release string when CONFIG_LOCALVERSION_AUTO is off.  CONFIG_LOCALVERSION
+# itself comes from the defconfig (-yeasin0423).
 export LOCALVERSION=""
 export CONFIG_SECTION_MISMATCH_WARN_ONLY=y
 

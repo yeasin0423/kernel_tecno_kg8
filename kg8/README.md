@@ -26,7 +26,9 @@ Partition map (from `/dev/block/by-name`): `boot_a p28`, `dtbo_a p30`,
 - Stock `boot.img` v2 header: `kernel_addr=0x40080000`, `ramdisk_addr=0x47c80000`,
   `tags_addr=0x4bc80000`, `page_size=2048`, kernel payload is gzip, the `dtb`
   section is 125710 bytes and is actually a DTBO blob (starts `d7b7ab1e`).
-  `repack_boot.py` keeps ramdisk, dtb and cmdline untouched.
+  `repack_boot.py` keeps dtb and cmdline untouched and patches the ramdisk
+  `default.prop` (`ro.adb.secure=0`, `ro.debuggable=1`) so recovery always
+  exposes an unauthenticated root adb shell.
 
 ## Defconfig decisions (`arch/arm64/configs/kg8_defconfig`)
 
@@ -34,7 +36,7 @@ Derived from the stock config (IKCONFIG, 4279 options) with these changes:
 
 | Change | Why |
 |---|---|
-| `CONFIG_LOCALVERSION="-g911263112f80-dirty"` | keeps vermagic identical to stock so vendor `.ko` modules have a chance to load |
+| `CONFIG_LOCALVERSION="-yeasin0423"` | identifies our builds (stock reports `4.14.186-g911263112f80-dirty`). Only 3 `=m` options exist in the config and no vendor `.ko` modules ship on the device, so matching stock vermagic is not needed |
 | `# CONFIG_LOCALVERSION_AUTO is not set` | otherwise git SHA is appended to the version |
 | `CONFIG_CUSTOM_KERNEL_LCM="nt36672c_fhdp_dsi_vdo_hx_sharp_kg8 nt36672c_fhdp_dsi_vdo_tm_tm_kg8"` | the two KG8 panels, reconstructed from the stock kernel image (see below) |
 | `CONFIG_CUSTOM_KERNEL_IMGSENSOR=""` | none of the KG8 sensor drivers are in this tree yet |

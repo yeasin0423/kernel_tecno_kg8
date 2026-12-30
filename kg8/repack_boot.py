@@ -80,13 +80,39 @@ def compute_id(kernel, ramdisk, second, rec_dtbo, dtb):
     return sha.digest() + b"\0" * 12
 
 
-def build(stock, kernel, out_path, pad_to_stock=True):
+# KG8 bring-up: the stock recovery ramdisk ships ro.adb.secure=1 /
+# ro.debuggable=0, so recovery adbd is useless when the buttons are dead.
+# Flip both so recovery always gives an unauthenticated root shell.
+RAMDISK_PROPS = (
+    (b"ro.adb.secure=1", b"ro.adb.secure=0"),
+    (b"ro.debuggable=0", b"ro.debuggable=1"),
+)
+
+
+def patch_ramdisk(ramdisk):
+    """Flip adb props inside the (gzip-compressed) cpio ramdisk.
+
+    The replacements are the same length, so the cpio layout is untouched.
+    """
+    raw = gzip.decompress(ramdisk)
+    for old, new in RAMDISK_PROPS:
+        if old not in raw:
+            raise SystemExit("ramdisk: %s not found" % old.decode())
+        raw = raw.replace(old, new)
+    out = gzip.compress(raw, 9)
+    return out
+
+
+def build(stock, kernel, out_path, pad_to_stock=True, ramdisk=None):
     page = stock["page"]
     if stock["hver"] < 2:
         raise SystemExit("unexpected boot header version %d" % stock["hver"])
+    if ramdisk is None:
+        ramdisk = stock["ramdisk"]
 
     header = bytearray(stock["header"])
     struct.pack_into("<I", header, 8, len(kernel))
+    struct.pack_into("<I", header, 16, len(ramdisk))
     # KG8 bring-up: trace every initcall so a silent hang is identifiable
     cmdline = stock["cmdline"]
     if b"initcall_debug" not in cmdline and len(cmdline) + 16 < 512:
@@ -94,18 +120,18 @@ def build(stock, kernel, out_path, pad_to_stock=True):
         header[64:64 + len(cmdline) + 15] = cmdline + b" initcall_debug"
     if stock["rec_size"]:
         # recovery_dtbo_offset is relative to the start of the image
-        rec_off = page + align(len(kernel), page) + align(stock["rsize"], page)
+        rec_off = page + align(len(kernel), page) + align(len(ramdisk), page)
         rec_off += align(stock["ssize"], page)
         struct.pack_into("<Q", header, 1636, rec_off)
     header[576:608] = compute_id(
-        kernel, stock["ramdisk"], stock["second"], stock["rec_dtbo"], stock["dtb"])
+        kernel, ramdisk, stock["second"], stock["rec_dtbo"], stock["dtb"])
 
     out = bytearray()
     out += header
     out += b"\0" * (align(len(header), page) - len(header))
     out += kernel
     out += b"\0" * (align(len(kernel), page) - len(kernel))
-    for blob in (stock["ramdisk"], stock["second"], stock["rec_dtbo"], stock["dtb"]):
+    for blob in (ramdisk, stock["second"], stock["rec_dtbo"], stock["dtb"]):
         out += blob
         out += b"\0" * (align(len(blob), page) - len(blob))
 
@@ -160,15 +186,22 @@ def main():
         print("[i] kernel is not gzip, compressing it")
         kernel = gzip.compress(kernel, 9)
 
-    size = build(stock, kernel, args.out)
+    ramdisk = patch_ramdisk(stock["ramdisk"])
+
+    size = build(stock, kernel, args.out, ramdisk=ramdisk)
 
     new = parse(args.out)
-    ok_rd = new["ramdisk"] == stock["ramdisk"]
+    rd_raw = gzip.decompress(new["ramdisk"])
+    ok_rd = (rd_raw.count(b"ro.adb.secure=1") == 0 and
+             rd_raw.count(b"ro.adb.secure=0") >= 1 and
+             rd_raw.count(b"ro.debuggable=0") == 0)
     ok_dtb = new["dtb"] == stock["dtb"]
     ok_k = new["kernel"] == kernel
     print("[+] wrote %s (%d bytes, 0x%x)" % (args.out, size, size))
     print("    kernel  size 0x%x -> 0x%x" % (stock["ksize"], new["ksize"]))
-    print("    ramdisk preserved: %s" % ok_rd)
+    print("    ramdisk size 0x%x -> 0x%x (adb.secure=0, debuggable=1)" %
+          (stock["rsize"], new["rsize"]))
+    print("    ramdisk patched  : %s" % ok_rd)
     print("    dtb preserved    : %s" % ok_dtb)
     print("    kernel replaced  : %s" % ok_k)
     if not (ok_rd and ok_dtb and ok_k):
