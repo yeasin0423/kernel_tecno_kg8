@@ -3214,6 +3214,261 @@ void fg_drv_thread_hrtimer_init(void)
 	hrtimer_start(&gm.fg_hrtimer, ktime, HRTIMER_MODE_REL);
 }
 
+/*
+ * KG8: stock vendor fuelgauged ABI translation.
+ *
+ * The vendor daemon binary (fuelgauged) is compiled against the stock GM3
+ * headers: 87 daemon commands, 664-byte custom data, 14 kernel commands,
+ * fg_get_max = 10, fg_set_max = 1016, and a 14820-byte profile table whose
+ * entries are 12 bytes (mah, voltage, resistance, charge_r).
+ * This tree is a newer MTK release (764-byte custom data with extra fields,
+ * 39020-byte table with charge_r.rdc[5] and r_pseudo100).  Without matching
+ * the stock ABI the daemon logs "FG Version not match" and never sends
+ * SET_KERNEL_UISOC / FG_SET_BAT_CYCLES, so the kernel has no real SOC or
+ * battery cycle count.  Build the stock-layout buffers here and serve them
+ * on FG_DAEMON_CMD_GET_CUSTOM_SETTING / FG_DAEMON_CMD_GET_DATA.
+ */
+static struct kg8_fg_cust_abi kg8_cust_abi;
+static struct kg8_fg_table_custom_abi kg8_table_abi;
+#define KG8_FG_ABI_CUST_SIZE 664
+#define KG8_FG_ABI_TABLE_SIZE 14820
+#define KG8_FG_ABI_BLOB_SIZE (KG8_FG_ABI_CUST_SIZE + KG8_FG_ABI_TABLE_SIZE)
+static unsigned char kg8_daemon_blob[KG8_FG_ABI_BLOB_SIZE];
+
+static void kg8_fg_cust_to_abi(void)
+{
+	kg8_cust_abi.versionID1 = fg_cust_data.versionID1;
+	kg8_cust_abi.versionID2 = fg_cust_data.versionID2;
+	kg8_cust_abi.versionID3 = fg_cust_data.versionID3;
+	kg8_cust_abi.fg_get_max = fg_cust_data.fg_get_max;
+	kg8_cust_abi.fg_set_max = fg_cust_data.fg_set_max;
+	kg8_cust_abi.hardwareVersion = fg_cust_data.hardwareVersion;
+	kg8_cust_abi.low_temp_mode = fg_cust_data.low_temp_mode;
+	kg8_cust_abi.low_temp_mode_temp = fg_cust_data.low_temp_mode_temp;
+	kg8_cust_abi.q_max_L_current = fg_cust_data.q_max_L_current;
+	kg8_cust_abi.q_max_H_current = fg_cust_data.q_max_H_current;
+	kg8_cust_abi.q_max_sys_voltage = fg_cust_data.q_max_sys_voltage;
+	kg8_cust_abi.pseudo1_en = fg_cust_data.pseudo1_en;
+	kg8_cust_abi.pseudo100_en = fg_cust_data.pseudo100_en;
+	kg8_cust_abi.pseudo100_en_dis = fg_cust_data.pseudo100_en_dis;
+	kg8_cust_abi.pseudo1_iq_offset = fg_cust_data.pseudo1_iq_offset;
+	kg8_cust_abi.qmax_sel = fg_cust_data.qmax_sel;
+	kg8_cust_abi.iboot_sel = fg_cust_data.iboot_sel;
+	kg8_cust_abi.shutdown_system_iboot = fg_cust_data.shutdown_system_iboot;
+	kg8_cust_abi.multi_temp_gauge0 = fg_cust_data.multi_temp_gauge0;
+	kg8_cust_abi.car_tune_value = fg_cust_data.car_tune_value;
+	kg8_cust_abi.fg_meter_resistance = fg_cust_data.fg_meter_resistance;
+	kg8_cust_abi.com_fg_meter_resistance = fg_cust_data.com_fg_meter_resistance;
+	kg8_cust_abi.r_fg_value = fg_cust_data.r_fg_value;
+	kg8_cust_abi.com_r_fg_value = fg_cust_data.com_r_fg_value;
+	kg8_cust_abi.mtk_chr_exist = fg_cust_data.mtk_chr_exist;
+	kg8_cust_abi.aging_one_en = fg_cust_data.aging_one_en;
+	kg8_cust_abi.aging1_update_soc = fg_cust_data.aging1_update_soc;
+	kg8_cust_abi.aging1_load_soc = fg_cust_data.aging1_load_soc;
+	kg8_cust_abi.aging4_update_soc = fg_cust_data.aging4_update_soc;
+	kg8_cust_abi.aging4_load_soc = fg_cust_data.aging4_load_soc;
+	kg8_cust_abi.aging5_update_soc = fg_cust_data.aging5_update_soc;
+	kg8_cust_abi.aging5_load_soc = fg_cust_data.aging5_load_soc;
+	kg8_cust_abi.aging6_update_soc = fg_cust_data.aging6_update_soc;
+	kg8_cust_abi.aging6_load_soc = fg_cust_data.aging6_load_soc;
+	kg8_cust_abi.aging_temp_diff = fg_cust_data.aging_temp_diff;
+	kg8_cust_abi.aging_temp_low_limit = fg_cust_data.aging_temp_low_limit;
+	kg8_cust_abi.aging_temp_high_limit = fg_cust_data.aging_temp_high_limit;
+	kg8_cust_abi.aging_100_en = fg_cust_data.aging_100_en;
+	kg8_cust_abi.difference_voltage_update = fg_cust_data.difference_voltage_update;
+	kg8_cust_abi.aging_two_en = fg_cust_data.aging_two_en;
+	kg8_cust_abi.aging_third_en = fg_cust_data.aging_third_en;
+	kg8_cust_abi.aging_4_en = fg_cust_data.aging_4_en;
+	kg8_cust_abi.aging_5_en = fg_cust_data.aging_5_en;
+	kg8_cust_abi.aging_6_en = fg_cust_data.aging_6_en;
+	kg8_cust_abi.diff_soc_setting = fg_cust_data.diff_soc_setting;
+	kg8_cust_abi.keep_100_percent = fg_cust_data.keep_100_percent;
+	kg8_cust_abi.difference_full_cv = fg_cust_data.difference_full_cv;
+	kg8_cust_abi.diff_bat_temp_setting = fg_cust_data.diff_bat_temp_setting;
+	kg8_cust_abi.diff_bat_temp_setting_c = fg_cust_data.diff_bat_temp_setting_c;
+	kg8_cust_abi.discharge_tracking_time = fg_cust_data.discharge_tracking_time;
+	kg8_cust_abi.charge_tracking_time = fg_cust_data.charge_tracking_time;
+	kg8_cust_abi.difference_fullocv_vth = fg_cust_data.difference_fullocv_vth;
+	kg8_cust_abi.difference_fullocv_ith = fg_cust_data.difference_fullocv_ith;
+	kg8_cust_abi.charge_pseudo_full_level = fg_cust_data.charge_pseudo_full_level;
+	kg8_cust_abi.over_discharge_level = fg_cust_data.over_discharge_level;
+	kg8_cust_abi.full_tracking_bat_int2_multiply = fg_cust_data.full_tracking_bat_int2_multiply;
+	kg8_cust_abi.hwocv_swocv_diff = fg_cust_data.hwocv_swocv_diff;
+	kg8_cust_abi.hwocv_swocv_diff_lt = fg_cust_data.hwocv_swocv_diff_lt;
+	kg8_cust_abi.hwocv_swocv_diff_lt_temp = fg_cust_data.hwocv_swocv_diff_lt_temp;
+	kg8_cust_abi.hwocv_oldocv_diff = fg_cust_data.hwocv_oldocv_diff;
+	kg8_cust_abi.hwocv_oldocv_diff_chr = fg_cust_data.hwocv_oldocv_diff_chr;
+	kg8_cust_abi.swocv_oldocv_diff = fg_cust_data.swocv_oldocv_diff;
+	kg8_cust_abi.swocv_oldocv_diff_chr = fg_cust_data.swocv_oldocv_diff_chr;
+	kg8_cust_abi.vbat_oldocv_diff = fg_cust_data.vbat_oldocv_diff;
+	kg8_cust_abi.tnew_told_pon_diff = fg_cust_data.tnew_told_pon_diff;
+	kg8_cust_abi.tnew_told_pon_diff2 = fg_cust_data.tnew_told_pon_diff2;
+	kg8_cust_abi.pmic_shutdown_time = fg_cust_data.pmic_shutdown_time;
+	kg8_cust_abi.bat_plug_out_time = fg_cust_data.bat_plug_out_time;
+	kg8_cust_abi.swocv_oldocv_diff_emb = fg_cust_data.swocv_oldocv_diff_emb;
+	kg8_cust_abi.vir_oldocv_diff_emb = fg_cust_data.vir_oldocv_diff_emb;
+	kg8_cust_abi.vir_oldocv_diff_emb_lt = fg_cust_data.vir_oldocv_diff_emb_lt;
+	kg8_cust_abi.vir_oldocv_diff_emb_tmp = fg_cust_data.vir_oldocv_diff_emb_tmp;
+	kg8_cust_abi.difference_fgc_fgv_th1 = fg_cust_data.difference_fgc_fgv_th1;
+	kg8_cust_abi.difference_fgc_fgv_th2 = fg_cust_data.difference_fgc_fgv_th2;
+	kg8_cust_abi.difference_fgc_fgv_th3 = fg_cust_data.difference_fgc_fgv_th3;
+	kg8_cust_abi.difference_fgc_fgv_th_soc1 = fg_cust_data.difference_fgc_fgv_th_soc1;
+	kg8_cust_abi.difference_fgc_fgv_th_soc2 = fg_cust_data.difference_fgc_fgv_th_soc2;
+	kg8_cust_abi.nafg_time_setting = fg_cust_data.nafg_time_setting;
+	kg8_cust_abi.nafg_ratio = fg_cust_data.nafg_ratio;
+	kg8_cust_abi.nafg_ratio_en = fg_cust_data.nafg_ratio_en;
+	kg8_cust_abi.nafg_ratio_tmp_thr = fg_cust_data.nafg_ratio_tmp_thr;
+	kg8_cust_abi.nafg_resistance = fg_cust_data.nafg_resistance;
+	kg8_cust_abi.pmic_shutdown_current = fg_cust_data.pmic_shutdown_current;
+	kg8_cust_abi.pmic_shutdown_sw_en = fg_cust_data.pmic_shutdown_sw_en;
+	kg8_cust_abi.force_vc_mode = fg_cust_data.force_vc_mode;
+	kg8_cust_abi.embedded_sel = fg_cust_data.embedded_sel;
+	kg8_cust_abi.loading_1_en = fg_cust_data.loading_1_en;
+	kg8_cust_abi.loading_2_en = fg_cust_data.loading_2_en;
+	kg8_cust_abi.diff_iavg_th = fg_cust_data.diff_iavg_th;
+	kg8_cust_abi.r_bat_sense = fg_cust_data.r_bat_sense;
+	kg8_cust_abi.r_i_sense = fg_cust_data.r_i_sense;
+	kg8_cust_abi.r_charger_1 = fg_cust_data.r_charger_1;
+	kg8_cust_abi.r_charger_2 = fg_cust_data.r_charger_2;
+	kg8_cust_abi.fg_pre_tracking_en = fg_cust_data.fg_pre_tracking_en;
+	kg8_cust_abi.vbat2_det_time = fg_cust_data.vbat2_det_time;
+	kg8_cust_abi.vbat2_det_counter = fg_cust_data.vbat2_det_counter;
+	kg8_cust_abi.vbat2_det_voltage1 = fg_cust_data.vbat2_det_voltage1;
+	kg8_cust_abi.vbat2_det_voltage2 = fg_cust_data.vbat2_det_voltage2;
+	kg8_cust_abi.vbat2_det_voltage3 = fg_cust_data.vbat2_det_voltage3;
+	kg8_cust_abi.shutdown_1_time = fg_cust_data.shutdown_1_time;
+	kg8_cust_abi.shutdown_gauge0 = fg_cust_data.shutdown_gauge0;
+	kg8_cust_abi.shutdown_gauge1_xmins = fg_cust_data.shutdown_gauge1_xmins;
+	kg8_cust_abi.shutdown_gauge1_mins = fg_cust_data.shutdown_gauge1_mins;
+	kg8_cust_abi.shutdown_gauge0_voltage = fg_cust_data.shutdown_gauge0_voltage;
+	kg8_cust_abi.shutdown_gauge1_vbat_en = fg_cust_data.shutdown_gauge1_vbat_en;
+	kg8_cust_abi.shutdown_gauge1_vbat = fg_cust_data.shutdown_gauge1_vbat;
+	kg8_cust_abi.zcv_suspend_time = fg_cust_data.zcv_suspend_time;
+	kg8_cust_abi.sleep_current_avg = fg_cust_data.sleep_current_avg;
+	kg8_cust_abi.dc_ratio_sel = fg_cust_data.dc_ratio_sel;
+	kg8_cust_abi.dc_r_cnt = fg_cust_data.dc_r_cnt;
+	kg8_cust_abi.pseudo1_sel = fg_cust_data.pseudo1_sel;
+	kg8_cust_abi.ui_full_limit_en = fg_cust_data.ui_full_limit_en;
+	kg8_cust_abi.ui_full_limit_soc0 = fg_cust_data.ui_full_limit_soc0;
+	kg8_cust_abi.ui_full_limit_ith0 = fg_cust_data.ui_full_limit_ith0;
+	kg8_cust_abi.ui_full_limit_soc1 = fg_cust_data.ui_full_limit_soc1;
+	kg8_cust_abi.ui_full_limit_ith1 = fg_cust_data.ui_full_limit_ith1;
+	kg8_cust_abi.ui_full_limit_soc2 = fg_cust_data.ui_full_limit_soc2;
+	kg8_cust_abi.ui_full_limit_ith2 = fg_cust_data.ui_full_limit_ith2;
+	kg8_cust_abi.ui_full_limit_soc3 = fg_cust_data.ui_full_limit_soc3;
+	kg8_cust_abi.ui_full_limit_ith3 = fg_cust_data.ui_full_limit_ith3;
+	kg8_cust_abi.ui_full_limit_soc4 = fg_cust_data.ui_full_limit_soc4;
+	kg8_cust_abi.ui_full_limit_ith4 = fg_cust_data.ui_full_limit_ith4;
+	kg8_cust_abi.ui_full_limit_time = fg_cust_data.ui_full_limit_time;
+	kg8_cust_abi.ui_low_limit_en = fg_cust_data.ui_low_limit_en;
+	kg8_cust_abi.ui_low_limit_soc0 = fg_cust_data.ui_low_limit_soc0;
+	kg8_cust_abi.ui_low_limit_vth0 = fg_cust_data.ui_low_limit_vth0;
+	kg8_cust_abi.ui_low_limit_soc1 = fg_cust_data.ui_low_limit_soc1;
+	kg8_cust_abi.ui_low_limit_vth1 = fg_cust_data.ui_low_limit_vth1;
+	kg8_cust_abi.ui_low_limit_soc2 = fg_cust_data.ui_low_limit_soc2;
+	kg8_cust_abi.ui_low_limit_vth2 = fg_cust_data.ui_low_limit_vth2;
+	kg8_cust_abi.ui_low_limit_soc3 = fg_cust_data.ui_low_limit_soc3;
+	kg8_cust_abi.ui_low_limit_vth3 = fg_cust_data.ui_low_limit_vth3;
+	kg8_cust_abi.ui_low_limit_soc4 = fg_cust_data.ui_low_limit_soc4;
+	kg8_cust_abi.ui_low_limit_vth4 = fg_cust_data.ui_low_limit_vth4;
+	kg8_cust_abi.ui_low_limit_time = fg_cust_data.ui_low_limit_time;
+	kg8_cust_abi.moving_battemp_en = fg_cust_data.moving_battemp_en;
+	kg8_cust_abi.moving_battemp_thr = fg_cust_data.moving_battemp_thr;
+	kg8_cust_abi.d0_sel = fg_cust_data.d0_sel;
+	kg8_cust_abi.dod_init_sel = fg_cust_data.dod_init_sel;
+	kg8_cust_abi.aging_sel = fg_cust_data.aging_sel;
+	kg8_cust_abi.fg_tracking_current = fg_cust_data.fg_tracking_current;
+	kg8_cust_abi.fg_tracking_current_iboot_en = fg_cust_data.fg_tracking_current_iboot_en;
+	kg8_cust_abi.ui_fast_tracking_en = fg_cust_data.ui_fast_tracking_en;
+	kg8_cust_abi.ui_fast_tracking_gap = fg_cust_data.ui_fast_tracking_gap;
+	kg8_cust_abi.bat_par_i = fg_cust_data.bat_par_i;
+	kg8_cust_abi.c_old_d0 = fg_cust_data.c_old_d0;
+	kg8_cust_abi.v_old_d0 = fg_cust_data.v_old_d0;
+	kg8_cust_abi.c_soc = fg_cust_data.c_soc;
+	kg8_cust_abi.v_soc = fg_cust_data.v_soc;
+	kg8_cust_abi.ui_old_soc = fg_cust_data.ui_old_soc;
+	kg8_cust_abi.dlpt_ui_remap_en = fg_cust_data.dlpt_ui_remap_en;
+	kg8_cust_abi.aging_factor_min = fg_cust_data.aging_factor_min;
+	kg8_cust_abi.aging_factor_diff = fg_cust_data.aging_factor_diff;
+	kg8_cust_abi.keep_100_percent_minsoc = fg_cust_data.keep_100_percent_minsoc;
+	kg8_cust_abi.battery_tmp_to_disable_gm30 = fg_cust_data.battery_tmp_to_disable_gm30;
+	kg8_cust_abi.battery_tmp_to_disable_nafg = fg_cust_data.battery_tmp_to_disable_nafg;
+	kg8_cust_abi.battery_tmp_to_enable_nafg = fg_cust_data.battery_tmp_to_enable_nafg;
+	kg8_cust_abi.disable_nafg = fg_cust_data.disable_nafg;
+	kg8_cust_abi.zcv_car_gap_percentage = fg_cust_data.zcv_car_gap_percentage;
+	kg8_cust_abi.uisoc_update_type = fg_cust_data.uisoc_update_type;
+	kg8_cust_abi.pl_charger_status = fg_cust_data.pl_charger_status;
+	kg8_cust_abi.power_on_car_chr = fg_cust_data.power_on_car_chr;
+	kg8_cust_abi.power_on_car_nochr = fg_cust_data.power_on_car_nochr;
+	kg8_cust_abi.shutdown_car_ratio = fg_cust_data.shutdown_car_ratio;
+	kg8_cust_abi.daemon_log_level = fg_cust_data.daemon_log_level;
+	kg8_cust_abi.record_log = fg_cust_data.record_log;
+
+	/* values required by the stock daemon version check */
+	kg8_cust_abi.versionID1 = 87;
+	kg8_cust_abi.versionID2 = sizeof(kg8_cust_abi);
+	kg8_cust_abi.versionID3 = 14;
+	kg8_cust_abi.fg_get_max = 10;
+	kg8_cust_abi.fg_set_max = 1016;
+}
+
+static void kg8_fg_profile_to_abi(struct kg8_fg_profile_abi *dst,
+				struct FUELGAUGE_PROFILE_STRUCT *src)
+{
+	dst->mah = src->mah;
+	dst->voltage = src->voltage;
+	dst->resistance = src->resistance;
+	dst->charge_r = src->charge_r.rdc[0];
+}
+
+static void kg8_fg_table_to_abi(void)
+{
+	int i, j;
+	struct fuel_gauge_table *src;
+	struct kg8_fg_table_abi *dst;
+
+	kg8_table_abi.active_table_number =
+		fg_table_cust_data.active_table_number;
+
+	for (i = 0; i < MAX_TABLE; i++) {
+		src = &fg_table_cust_data.fg_profile[i];
+		dst = &kg8_table_abi.fg_profile[i];
+		dst->temperature = src->temperature;
+		dst->q_max = src->q_max;
+		dst->q_max_h_current = src->q_max_h_current;
+		dst->pseudo1 = src->pseudo1;
+		dst->pseudo100 = src->pseudo100;
+		dst->pmic_min_vol = src->pmic_min_vol;
+		dst->pon_iboot = src->pon_iboot;
+		dst->qmax_sys_vol = src->qmax_sys_vol;
+		dst->shutdown_hl_zcv = src->shutdown_hl_zcv;
+		dst->size = src->size;
+		if (dst->size > 100)
+			dst->size = 100;
+		for (j = 0; j < 100; j++)
+			kg8_fg_profile_to_abi(&dst->fg_profile[j],
+				&src->fg_profile[j]);
+	}
+
+	kg8_table_abi.temperature_tb0 =
+		fg_table_cust_data.temperature_tb0;
+	kg8_table_abi.fg_profile_temperature_0_size =
+		fg_table_cust_data.fg_profile_temperature_0_size;
+	for (j = 0; j < 100; j++)
+		kg8_fg_profile_to_abi(
+			&kg8_table_abi.fg_profile_temperature_0[j],
+			&fg_table_cust_data.fg_profile_temperature_0[j]);
+
+	kg8_table_abi.temperature_tb1 =
+		fg_table_cust_data.temperature_tb1;
+	kg8_table_abi.fg_profile_temperature_1_size =
+		fg_table_cust_data.fg_profile_temperature_1_size;
+	for (j = 0; j < 100; j++)
+		kg8_fg_profile_to_abi(
+			&kg8_table_abi.fg_profile_temperature_1[j],
+			&fg_table_cust_data.fg_profile_temperature_1[j]);
+}
+
 void fg_daemon_send_data(
 	char *rcv,
 	char *ret)
@@ -3242,18 +3497,18 @@ void fg_daemon_send_data(
 		{
 			char *ptr;
 
-			if (sizeof(struct fgd_cmd_param_t_custom)
-				!= prcv->total_size) {
+			if (KG8_FG_ABI_BLOB_SIZE != prcv->total_size) {
 				bm_err("size is different %d %d\n",
-				(int)sizeof(
-				struct fgd_cmd_param_t_custom),
+				KG8_FG_ABI_BLOB_SIZE,
 				prcv->total_size);
 			}
 
-			ptr = (char *)&gm.fg_data;
-			memcpy(&ptr[prcv->idx],
-				prcv->input,
-				prcv->size);
+			ptr = (char *)kg8_daemon_blob;
+			if (prcv->idx < KG8_FG_ABI_BLOB_SIZE &&
+				prcv->idx + prcv->size <= KG8_FG_ABI_BLOB_SIZE)
+				memcpy(&ptr[prcv->idx],
+					prcv->input,
+					prcv->size);
 
 			bm_debug(
 				"FG_DATA_TYPE_TABLE type:%d size:%d %d idx:%d\n",
@@ -3302,16 +3557,21 @@ void fg_daemon_get_data(
 		{
 			char *ptr;
 
-			if (sizeof(struct fuel_gauge_table_custom_data)
-				!= prcv->total_size) {
+			kg8_fg_table_to_abi();
+			if (sizeof(kg8_table_abi) != prcv->total_size) {
 				bm_err("size is different %d %d\n",
-				(int)sizeof(
-				struct fuel_gauge_table_custom_data),
+				(int)sizeof(kg8_table_abi),
 				prcv->total_size);
 			}
 
-			ptr = (char *)&fg_table_cust_data;
-			memcpy(pret->input, &ptr[prcv->idx], pret->size);
+			ptr = (char *)&kg8_table_abi;
+			if (prcv->idx < sizeof(kg8_table_abi)) {
+				int len = pret->size;
+
+				if (prcv->idx + len > sizeof(kg8_table_abi))
+					len = sizeof(kg8_table_abi) - prcv->idx;
+				memcpy(pret->input, &ptr[prcv->idx], len);
+			}
 			bm_debug(
 				"FG_DATA_TYPE_TABLE type:%d size:%d %d idx:%d\n",
 				prcv->type,
@@ -3470,6 +3730,7 @@ void fg_daemon_comm_INT_data(char *rcv, char *ret)
 				&force_full, sizeof(force_full));
 		}
 		break;
+#ifndef KG8_DAEMON_ABI_V1
 	case FG_GET_ZCV_INTR_CURR:
 		{
 			int zcv_cur = 0;
@@ -3489,6 +3750,7 @@ void fg_daemon_comm_INT_data(char *rcv, char *ret)
 			bm_err("charge_power_sel = %d\n", charge_power_sel);
 		}
 		break;
+#endif
 	case FG_SET_SOC:
 		{
 			gm.soc = (prcv->input + 50) / 100;
@@ -3884,20 +4146,22 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 	case FG_DAEMON_CMD_GET_CUSTOM_SETTING:
 		{
 			fg_cmd_check(msg);
+			kg8_fg_cust_to_abi();
 			bm_err("[fr] data len:%d custom data length = %d\n",
-				(int)sizeof(fg_cust_data),
+				(int)sizeof(kg8_cust_abi),
 				ret_msg->fgd_data_len);
 
 			memcpy(ret_msg->fgd_data,
-				&fg_cust_data, sizeof(fg_cust_data));
-			ret_msg->fgd_data_len += sizeof(fg_cust_data);
+				&kg8_cust_abi, sizeof(kg8_cust_abi));
+			ret_msg->fgd_data_len += sizeof(kg8_cust_abi);
 
 
 			bm_debug("[fr] data len:%d custom data length = %d\n",
-				(int)sizeof(fg_cust_data),
+				(int)sizeof(kg8_cust_abi),
 				ret_msg->fgd_data_len);
 		}
 		break;
+#ifndef KG8_DAEMON_ABI_V1
 	case FG_DAEMON_CMD_GET_BH_DATA:
 		{
 			ret_msg->fgd_data_len += sizeof(struct ag_center_data_st);
@@ -3905,6 +4169,7 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 				&gm.bh_data, sizeof(struct ag_center_data_st));
 		}
 		break;
+#endif
 
 	case FG_DAEMON_CMD_GET_PTIM_VBAT:
 		{
@@ -4685,6 +4950,7 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 		}
 
 		fg_cust_data.ui_old_soc = daemon_ui_soc;
+		kg8_note_daemon_uisoc();
 		old_uisoc = gm.ui_soc;
 
 		if (gm.disableGM30 == true)

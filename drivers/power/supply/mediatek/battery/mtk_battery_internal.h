@@ -26,6 +26,23 @@
 #include <mtk_gauge_time_service.h>
 #include <mtk_gauge_class.h>
 
+/*
+ * KG8: the stock vendor fuelgauged (and its stock ABI) is used with this
+ * kernel.  Its version check requires the original GM3 daemon ABI:
+ *   versionID1 (daemon commands) = 87
+ *   versionID2 (custom data size) = 664
+ *   versionID3 (kernel commands)  = 14
+ *   fg_get_max                    = 10
+ *   fg_set_max                    = 1016
+ * Keep the newer (donor) enum entries and struct fields out of the ABI and
+ * translate at the daemon boundary (see kg8_fg_abi_* in mtk_battery_core.c).
+ */
+#define KG8_DAEMON_ABI_V1 1
+
+#ifndef KG8_DAEMON_ABI_V1
+#define KG8_DAEMON_ABI_EXTRA_CMDS 1
+#endif
+
 /* KG8 port: Oplus charger stack disabled
 #ifndef OPLUS_FEATURE_CHG_BASIC
 #define OPLUS_FEATURE_CHG_BASIC
@@ -225,7 +242,9 @@ enum Fg_daemon_cmds {
 	FG_DAEMON_CMD_SEND_DATA,
 	FG_DAEMON_CMD_COMMUNICATION_INT,
 	FG_DAEMON_CMD_SET_BATTERY_CAPACITY,
+#ifndef KG8_DAEMON_ABI_V1
 	FG_DAEMON_CMD_GET_BH_DATA,
+#endif
 
 	FG_DAEMON_CMD_FROM_USER_NUMBER
 };
@@ -246,8 +265,10 @@ enum Fg_kernel_cmds {
 	FG_KERNEL_CMD_REQ_CHANGE_AGING_DATA,
 	FG_KERNEL_CMD_AG_LOG_TEST,
 	FG_KERNEL_CMD_CHG_DECIMAL_RATE,
+#ifndef KG8_DAEMON_ABI_V1
 	FG_KERNEL_CMD_FORCE_BAT_TEMP,
 	FG_KERNEL_CMD_SEND_BH_DATA,
+#endif
 
 	FG_KERNEL_CMD_FROM_USER_NUMBER
 
@@ -334,8 +355,10 @@ enum daemon_cmd_int_data {
 	FG_GET_SOC_DECIMAL_RATE = 7,
 	FG_GET_DIFF_SOC_SET = 8,
 	FG_GET_IS_FORCE_FULL = 9,
+#ifndef KG8_DAEMON_ABI_V1
 	FG_GET_ZCV_INTR_CURR = 10,
 	FG_GET_CHARGE_POWER_SEL = 11,
+#endif
 	FG_GET_MAX,
 	FG_SET_ANCHOR = 999,
 	FG_SET_SOC = FG_SET_ANCHOR + 1,
@@ -602,6 +625,212 @@ struct fuel_gauge_custom_data {
 	int daemon_log_level;
 	int record_log;
 
+};
+
+/* KG8: stock vendor fuelgauged ABI (664 bytes, 166 int fields) */
+struct kg8_fg_cust_abi {
+	int versionID1;
+	int versionID2;
+	int versionID3;
+	int fg_get_max;
+	int fg_set_max;
+	int hardwareVersion;
+	int low_temp_mode;
+	int low_temp_mode_temp;
+	int q_max_L_current;
+	int q_max_H_current;
+	int q_max_sys_voltage;
+	int pseudo1_en;
+	int pseudo100_en;
+	int pseudo100_en_dis;
+	int pseudo1_iq_offset;
+	int qmax_sel;
+	int iboot_sel;
+	int shutdown_system_iboot;
+	int multi_temp_gauge0;
+	int car_tune_value;
+	int fg_meter_resistance;
+	int com_fg_meter_resistance;
+	int r_fg_value;
+	int com_r_fg_value;
+	int mtk_chr_exist;
+	int aging_one_en;
+	int aging1_update_soc;
+	int aging1_load_soc;
+	int aging4_update_soc;
+	int aging4_load_soc;
+	int aging5_update_soc;
+	int aging5_load_soc;
+	int aging6_update_soc;
+	int aging6_load_soc;
+	int aging_temp_diff;
+	int aging_temp_low_limit;
+	int aging_temp_high_limit;
+	int aging_100_en;
+	int difference_voltage_update;
+	int aging_two_en;
+	int aging_third_en;
+	int aging_4_en;
+	int aging_5_en;
+	int aging_6_en;
+	int diff_soc_setting;
+	int keep_100_percent;
+	int difference_full_cv;
+	int diff_bat_temp_setting;
+	int diff_bat_temp_setting_c;
+	int discharge_tracking_time;
+	int charge_tracking_time;
+	int difference_fullocv_vth;
+	int difference_fullocv_ith;
+	int charge_pseudo_full_level;
+	int over_discharge_level;
+	int full_tracking_bat_int2_multiply;
+	int hwocv_swocv_diff;
+	int hwocv_swocv_diff_lt;
+	int hwocv_swocv_diff_lt_temp;
+	int hwocv_oldocv_diff;
+	int hwocv_oldocv_diff_chr;
+	int swocv_oldocv_diff;
+	int swocv_oldocv_diff_chr;
+	int vbat_oldocv_diff;
+	int tnew_told_pon_diff;
+	int tnew_told_pon_diff2;
+	int pmic_shutdown_time;
+	int bat_plug_out_time;
+	int swocv_oldocv_diff_emb;
+	int vir_oldocv_diff_emb;
+	int vir_oldocv_diff_emb_lt;
+	int vir_oldocv_diff_emb_tmp;
+	int difference_fgc_fgv_th1;
+	int difference_fgc_fgv_th2;
+	int difference_fgc_fgv_th3;
+	int difference_fgc_fgv_th_soc1;
+	int difference_fgc_fgv_th_soc2;
+	int nafg_time_setting;
+	int nafg_ratio;
+	int nafg_ratio_en;
+	int nafg_ratio_tmp_thr;
+	int nafg_resistance;
+	int pmic_shutdown_current;
+	int pmic_shutdown_sw_en;
+	int force_vc_mode;
+	int embedded_sel;
+	int loading_1_en;
+	int loading_2_en;
+	int diff_iavg_th;
+	int r_bat_sense;
+	int r_i_sense;
+	int r_charger_1;
+	int r_charger_2;
+	int fg_pre_tracking_en;
+	int vbat2_det_time;
+	int vbat2_det_counter;
+	int vbat2_det_voltage1;
+	int vbat2_det_voltage2;
+	int vbat2_det_voltage3;
+	int shutdown_1_time;
+	int shutdown_gauge0;
+	int shutdown_gauge1_xmins;
+	int shutdown_gauge1_mins;
+	int shutdown_gauge0_voltage;
+	int shutdown_gauge1_vbat_en;
+	int shutdown_gauge1_vbat;
+	int zcv_suspend_time;
+	int sleep_current_avg;
+	int dc_ratio_sel;
+	int dc_r_cnt;
+	int pseudo1_sel;
+	int ui_full_limit_en;
+	int ui_full_limit_soc0;
+	int ui_full_limit_ith0;
+	int ui_full_limit_soc1;
+	int ui_full_limit_ith1;
+	int ui_full_limit_soc2;
+	int ui_full_limit_ith2;
+	int ui_full_limit_soc3;
+	int ui_full_limit_ith3;
+	int ui_full_limit_soc4;
+	int ui_full_limit_ith4;
+	int ui_full_limit_time;
+	int ui_low_limit_en;
+	int ui_low_limit_soc0;
+	int ui_low_limit_vth0;
+	int ui_low_limit_soc1;
+	int ui_low_limit_vth1;
+	int ui_low_limit_soc2;
+	int ui_low_limit_vth2;
+	int ui_low_limit_soc3;
+	int ui_low_limit_vth3;
+	int ui_low_limit_soc4;
+	int ui_low_limit_vth4;
+	int ui_low_limit_time;
+	int moving_battemp_en;
+	int moving_battemp_thr;
+	int d0_sel;
+	int dod_init_sel;
+	int aging_sel;
+	int fg_tracking_current;
+	int fg_tracking_current_iboot_en;
+	int ui_fast_tracking_en;
+	int ui_fast_tracking_gap;
+	int bat_par_i;
+	int c_old_d0;
+	int v_old_d0;
+	int c_soc;
+	int v_soc;
+	int ui_old_soc;
+	int dlpt_ui_remap_en;
+	int aging_factor_min;
+	int aging_factor_diff;
+	int keep_100_percent_minsoc;
+	int battery_tmp_to_disable_gm30;
+	int battery_tmp_to_disable_nafg;
+	int battery_tmp_to_enable_nafg;
+	int disable_nafg;
+	int zcv_car_gap_percentage;
+	int uisoc_update_type;
+	int pl_charger_status;
+	int power_on_car_chr;
+	int power_on_car_nochr;
+	int shutdown_car_ratio;
+	int daemon_log_level;
+	int record_log;
+};
+
+/* KG8: stock fuel gauge profile entry (12 bytes) and table (1240 bytes) */
+struct kg8_fg_profile_abi {
+	unsigned int mah;
+	unsigned short voltage;
+	unsigned short resistance;
+	int charge_r;
+};
+
+struct kg8_fg_table_abi {
+	int temperature;
+	int q_max;
+	int q_max_h_current;
+	int pseudo1;
+	int pseudo100;
+	int pmic_min_vol;
+	int pon_iboot;
+	int qmax_sys_vol;
+	int shutdown_hl_zcv;
+	int size;
+	struct kg8_fg_profile_abi fg_profile[100];
+};
+
+/* KG8: stock table custom data ABI (14820 bytes) */
+struct kg8_fg_table_custom_abi {
+	int active_table_number;
+	struct kg8_fg_table_abi fg_profile[MAX_TABLE];
+
+	int temperature_tb0;
+	int fg_profile_temperature_0_size;
+	struct kg8_fg_profile_abi fg_profile_temperature_0[100];
+
+	int temperature_tb1;
+	int fg_profile_temperature_1_size;
+	struct kg8_fg_profile_abi fg_profile_temperature_1[100];
 };
 
 struct FUELGAUGE_TEMPERATURE {
@@ -1117,6 +1346,8 @@ extern int mtk_get_bat_health(void);
 extern int mtk_get_bat_show_ag(void);
 /* KG8 kernel-side SOC fallback (mtk_battery.c) */
 extern void kg8_apply_fallback_soc(void);
+extern void kg8_note_daemon_uisoc(void);
+extern bool kg8_daemon_uisoc_active(void);
 
 
 /* GM3 simulator */

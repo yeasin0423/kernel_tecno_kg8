@@ -393,8 +393,10 @@ bool set_charge_power_sel(enum CHARGE_SEL select)
 
 	gm.charge_power_sel = select;
 
+#ifndef KG8_DAEMON_ABI_V1
 	wakeup_fg_algo_cmd(FG_INTR_KERNEL_CMD,
 		FG_KERNEL_CMD_FORCE_BAT_TEMP, select);
+#endif
 
 	return 0;
 }
@@ -585,6 +587,23 @@ static unsigned long kg8_fg_last_corr_jiffies;
 static unsigned long kg8_fg_last_ui_jiffies;
 static unsigned long kg8_fg_last_log_jiffies;
 
+/* KG8: set once the stock fuelgauged daemon starts sending SET_KERNEL_UISOC */
+static bool kg8_daemon_uisoc_seen;
+static unsigned long kg8_daemon_uisoc_jiffies;
+
+void kg8_note_daemon_uisoc(void)
+{
+	kg8_daemon_uisoc_seen = true;
+	kg8_daemon_uisoc_jiffies = jiffies;
+}
+
+bool kg8_daemon_uisoc_active(void)
+{
+	return kg8_daemon_uisoc_seen &&
+		time_before(jiffies,
+			kg8_daemon_uisoc_jiffies + msecs_to_jiffies(60000));
+}
+
 /*
  * KG8: the stock battery is a 5000 mAh cell.  Its DT battery node carries the
  * full 5000 mAh profile tables but no g_Q_MAX property (the stock GM3 driver
@@ -606,6 +625,14 @@ void kg8_apply_fallback_soc(void)
 	int soc, soc_x100, delta, err, step, raw_soc;
 
 	if (gm.fixed_uisoc != 0xffff)
+		return;
+	/*
+	 * KG8: once the stock fuelgauged daemon is running and sending
+	 * SET_KERNEL_UISOC, its SOC is authoritative (matches stock).  Only
+	 * fall back to the kernel estimate if the daemon goes silent for
+	 * more than 60 s.
+	 */
+	if (kg8_daemon_uisoc_active())
 		return;
 	/*
 	 * KG8: the vendor fuelgauged daemon runs but its FG data ABI does not
@@ -4521,9 +4548,11 @@ static ssize_t store_BAT_HEALTH(
 		value[43], gm.bh_data.times[0].tv_sec,
 		value[45], gm.bh_data.times[2].tv_sec);
 
+#ifndef KG8_DAEMON_ABI_V1
 		wakeup_fg_algo_cmd(
 			FG_INTR_KERNEL_CMD,
 			FG_KERNEL_CMD_SEND_BH_DATA, 0);
+#endif
 
 		mdelay(4);
 		bm_err("%s wakeup DONE~~~\n", __func__);
