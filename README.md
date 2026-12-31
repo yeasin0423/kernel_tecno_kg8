@@ -110,31 +110,46 @@ otherwise.
 - [x] Flashlight: rear LED from Quick Settings torch **and** camera flash
 - [x] Basic charging through the MTK PMIC path (USB), battery temperature
 
-### Fixes pending device verification (build 35)
+### Fixes pending device verification (build 36)
 
-Build 34 results on device: **front-camera flash is fixed** (slide control
-works; dmesg shows `ocp81375 slide ch=0 pct=100 -> level=19` and
-`ocp81375_operate ch=0 enable=1`, no ioctl failures, no crashes). Battery
-percentage was still wrong.
+Build 35 results on device: battery percentage was still wrong and
+Settings showed **battery cycle count 0** (stock kernel shows 700+).
+The run 35 log showed the real root cause:
 
-- [ ] **Battery percentage**: run 34 logs show the fallback SOC rising
-      76 -> 77 -> 79 -> 83 in 2 minutes while the battery was only getting
-      ~0.1-0.3 A net on a 500 mA USB port. Root cause: `battery_get_bat_avg_current()`
-      returns **0.1 mA** units (`POWER_SUPPLY_CURRENT_AVG = value * 100` uA), but
-      build 34 treated it as mA. The IR drop was therefore 10x too large
-      (191 mV instead of 19 mV at 0.24 A), anchoring SOC at 76 % and clamping
-      OCV to 100 % under discharge. Fitting the run 34 samples
-      (`+115 mA @ 4325 mV`, `-573 mA @ 4221 mV`, `-464 mA @ 4235 mV`,
-      `+302 mA @ 4351 mV`) gives ESR = **150 mOhm** and rested OCV = **4306 mV**
-      (89 % on the stock KG8 `battery0_profile_t0` table). Build 35 uses the
-      instantaneous current (already in mA) for the 150 mOhm IR drop, filters
-      the resulting OCV (EWMA 1/8), divides the average current by 10 for the
-      re-anchor gate, adds a 1 % deadband, and logs
-      `kg8_soc: vbat=... cur=... avg=... ocv=... filt=... filt_soc=... car=... raw=... ui=...`
-      every 30 s.
+```
+MTK_FG: GM3[fgauge_version_check]FG Version not match =>
+  cmds:88 87 table:764 664 kcmds:16 14 get:12 10,set:1016 1016
+fg_daemon_get_data type:0, tsize:14820 size:2048 idx:0
+size is different 39020 14820
+```
 
-Build 34 verified: front flash + slide brightness, rear torch/camera flash,
-fingerprint, Wi-Fi, cameras, brightness all fine.
+The stock vendor `fuelgauged` daemon rejects this kernel because this tree
+is a newer MTK release with a different GM3 daemon ABI (88 daemon cmds,
+764-byte custom data, 16 kernel cmds, 12 COMM_INT get types, 39020-byte
+profile table).  Because the daemon refuses to talk, it never sends
+`SET_KERNEL_UISOC` (so SOC never comes from the real gauge algorithm) and
+never sends `FG_SET_BAT_CYCLES` (so `POWER_SUPPLY_CYCLE_COUNT` stays 0).
+
+- [ ] **Stock daemon ABI (build 36)**: kernel now translates at the daemon
+      boundary:
+      - enum counts reduced to stock values 87 / 14 / 10 by excluding the
+        donor-only entries (`FG_DAEMON_CMD_GET_BH_DATA`,
+        `FG_KERNEL_CMD_FORCE_BAT_TEMP`, `FG_KERNEL_CMD_SEND_BH_DATA`,
+        `FG_GET_ZCV_INTR_CURR`, `FG_GET_CHARGE_POWER_SEL`);
+      - `GET_CUSTOM_SETTING` returns a 664-byte stock-layout buffer with
+        `versionID1=87`, `versionID2=664`, `versionID3=14`,
+        `fg_get_max=10`, `fg_set_max=1016`;
+      - `GET_DATA` type 0 returns a 14820-byte stock-layout profile table
+        (12-byte entries: mah, voltage, resistance, charge_r; no
+        `r_pseudo100`), translated from the internal structs;
+      - `SEND_DATA` accepts the stock 15484-byte blob (664 + 14820);
+      - the kernel OCV fallback turns itself off once the daemon sends
+        `SET_KERNEL_UISOC` (and resumes only if the daemon is silent > 60 s).
+      Expected: no `FG Version not match`, no `size is different`,
+      `kg8_soc` lines disappear, `FG_DAEMON_CMD_SET_KERNEL_UISOC` appears,
+      Settings cycle count shows 700+, percentage matches stock.
+
+Build 35 verified: front flash + slide brightness still fine.
 
 ### Known gaps / next steps
 
@@ -157,6 +172,7 @@ fingerprint, Wi-Fi, cameras, brightness all fine.
 | 33 | `defbc5bca` | yes | **Brightness fixed** (1/25/50/75/100 % all distinct, no jumps); rear torch + camera flash + fingerprint fine. Battery % still dropped 100 -> 98 in 3 min while plugged in (fallback used instantaneous current + per-call OCV correction). Front flash still dead: camera HAL uses vendor ioctl nr 254, which the kernel rejected with `-ENOTTY`. |
 | 34 | `90d92a5f8` | yes | **Front flash fixed** (vendor ioctl nr 254 slide control works, 0 ioctl errors, no crashes). Battery SOC still rose 76 -> 83 in 2 min: the average-current helper returns 0.1 mA units and the IR drop was 10x too large. |
 | 35 | `8afa5eb06` | no | Built (CI run `52972191675`, artifact `kg8-kernel-35`, sha256 `5f9a7ff78447f7d852f771beb6654ce58c65197479b6373e0a50bd5eea749d44`): battery SOC with instantaneous current in mA, measured 150 mOhm ESR, filtered OCV, 1 % deadband, avg current /10, expanded `kg8_soc` log. Expected ~89 % at 4.306 V rested OCV. |
+| 36 | `f90947b05` | no | Built (CI run `52978535484`, artifact `kg8-kernel-36`, sha256 `6769f06b7f16c0c8774587ceef21cdbac7f3531b02d70be7454f6c222f624417`): stock fuelgauged daemon ABI (87/14/10 enums, 664-byte custom data, 14820-byte profile table, SEND_DATA blob, fallback disabled when daemon active). Should restore stock SOC and battery cycle count. |
 
 ## Credits / license
 
