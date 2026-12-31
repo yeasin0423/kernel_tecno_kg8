@@ -576,6 +576,36 @@ static int ocp81375_ioctl(unsigned int cmd, unsigned long arg)
 	fl_arg = (struct flashlight_dev_arg *)arg;
 	channel = fl_arg->channel;
 
+	/*
+	 * KG8: vendor slide / torch-level ioctl (nr 254).  The stock
+	 * flashlight-core maps a 10..100 % slide value onto the per-channel
+	 * torch duty range and then sends internal command 21 to the device
+	 * (which sets the level *and* enables the channel).  The front-camera
+	 * HAL uses only this command while the front flash is on (plus
+	 * SET_ONOFF(0) to stop), so implement the same mapping here.
+	 */
+	if (_IOC_NR(cmd) == 254) {
+		int pct = fl_arg->arg;
+		int min, max, level;
+
+		if (channel < 0 || channel >= OCP81375_CHANNEL_NUM) {
+			pr_info("slide: bad channel %d\n", channel);
+			return -EINVAL;
+		}
+		min = g_project_current_config[channel].torch_duty_range[0];
+		max = g_project_current_config[channel].torch_duty_range[1];
+		if (pct > 100)
+			pct = 100;
+		if (pct < 10)
+			pct = 10;
+		level = min + (pct - 10) * (max - min) / 90;
+		pr_info("ocp81375 slide ch=%d pct=%d -> level=%d\n",
+			channel, pct, level);
+		ocp81375_set_level(channel, level);
+		ocp81375_operate(channel, OCP81375_ENABLE);
+		return 0;
+	}
+
 	switch (cmd) {
 	case FLASH_IOC_SET_TIME_OUT_TIME_MS:
 		pr_debug("FLASH_IOC_SET_TIME_OUT_TIME_MS(%d): %d\n",

@@ -573,11 +573,15 @@ static int kg8_ocv_soc(int ocv)
  */
 static bool kg8_fg_init;
 static bool kg8_fallback_active;
+static bool kg8_ui_init;
 static int kg8_fg_anchor_soc_x100;
 static int kg8_fg_anchor_car;
 static int kg8_fg_soc_x100;
 static int kg8_fg_last_pct;
 static unsigned long kg8_fg_last_jiffies;
+static unsigned long kg8_fg_last_corr_jiffies;
+static unsigned long kg8_fg_last_ui_jiffies;
+static unsigned long kg8_fg_last_log_jiffies;
 
 /*
  * KG8: the stock battery is a 5000 mAh cell.  Its DT battery node carries the
@@ -597,16 +601,22 @@ static int kg8_qmax_mah(void)
 void kg8_apply_fallback_soc(void)
 {
 	int vbat, cur, car, qmax, ocv, ocv_soc;
-	int soc, soc_x100, delta, err;
+	int soc, soc_x100, delta, err, step, raw_soc;
 
 	if (gm.fixed_uisoc != 0xffff)
 		return;
 	/*
 	 * KG8: the vendor fuelgauged daemon runs but its FG data ABI does not
 	 * match this tree (it logs "FG Version not match" / table size
-	 * mismatch), so its SOC drops far too fast (95 % at 4.42 V while the
-	 * coulomb counter moved only ~0.3 %).  Keep our kernel-side
-	 * OCV+coulomb SOC authoritative and rate-limit it to 2 Hz.
+	 * mismatch), so it never sends SET_KERNEL_UISOC.  Keep a kernel-side
+	 * OCV + coulomb-counter SOC authoritative instead.
+	 *
+	 * Build 33 used the instantaneous current for the OCV IR drop and
+	 * corrected towards OCV on every call.  The charger loop makes the
+	 * instantaneous current swing by several amps, so the voltage-derived
+	 * SOC swung 100 -> 98 in a couple of minutes.  Use the hardware
+	 * average current, only correct when the battery is really rested and
+	 * then at most 1 % per 10 s, and smooth the UI value (1 % / 10 s).
 	 */
 	if (kg8_fallback_active &&
 	    time_before(jiffies, kg8_fg_last_jiffies + msecs_to_jiffies(500)))
@@ -614,8 +624,8 @@ void kg8_apply_fallback_soc(void)
 	kg8_fg_last_jiffies = jiffies;
 
 	vbat = battery_get_bat_voltage();		/* mV */
-	cur = battery_get_bat_current_mA();		/* mA, >0 charging */
-	ocv = vbat - (cur * 50) / 1000;			/* 50 mOhm IR comp */
+	cur = battery_get_bat_avg_current();		/* mA, >0 charging */
+	ocv = vbat - (cur * 80) / 1000;			/* 80 mOhm IR comp */
 	if (ocv < 3300)
 		ocv = 3300;
 	if (ocv > 4450)
@@ -633,18 +643,30 @@ void kg8_apply_fallback_soc(void)
 		kg8_fg_anchor_soc_x100 = ocv_soc * 100;
 		kg8_fg_soc_x100 = ocv_soc * 100;
 		kg8_fg_init = true;
+		kg8_fg_last_corr_jiffies = jiffies;
 	} else {
 		/* delta is 0.1 mAh; qmax is mAh -> delta*10 is x100 percent */
 		soc_x100 = kg8_fg_anchor_soc_x100 + delta * 1000 / qmax;
-		/* slow OCV correction when the load is light */
-		if (cur > -150 && cur < 150) {
+		/*
+		 * Gently re-anchor to the OCV estimate (using the hardware
+		 * average current for the IR drop) at most once per 10 s.
+		 * The step is limited to 1 % (2 % when far off) so a noisy
+		 * ADC sample can never move the reported level quickly, but
+		 * a wrong boot anchor still converges within a minute or so.
+		 */
+		if (cur > -2500 && cur < 2500 &&
+		    time_after(jiffies, kg8_fg_last_corr_jiffies +
+			       msecs_to_jiffies(10000))) {
 			err = ocv_soc * 100 - soc_x100;
-			if (err > 800)
-				err = 800;
-			if (err < -800)
-				err = -800;
-			soc_x100 += err / 16;
-			kg8_fg_anchor_soc_x100 += err / 16;
+			step = (err > 600 || err < -600) ? 200 : 100;
+			if (err > step)
+				err = step;
+			if (err < -step)
+				err = -step;
+			soc_x100 += err;
+			kg8_fg_anchor_soc_x100 = soc_x100;
+			kg8_fg_anchor_car = car;
+			kg8_fg_last_corr_jiffies = jiffies;
 		}
 		if (soc_x100 < 0)
 			soc_x100 = 0;
@@ -653,22 +675,46 @@ void kg8_apply_fallback_soc(void)
 		kg8_fg_soc_x100 = soc_x100;
 	}
 
-	soc = (kg8_fg_soc_x100 + 50) / 100;
-	if (soc > 100)
-		soc = 100;
-	if (soc < 0)
-		soc = 0;
-	if (kg8_fallback_active) {
-		if (soc > kg8_fg_last_pct + 1)
-			soc = kg8_fg_last_pct + 1;
-		if (soc < kg8_fg_last_pct - 1)
-			soc = kg8_fg_last_pct - 1;
+	raw_soc = (kg8_fg_soc_x100 + 50) / 100;
+	if (raw_soc > 100)
+		raw_soc = 100;
+	if (raw_soc < 0)
+		raw_soc = 0;
+
+	/*
+	 * UI SOC smoothing: the value reported to Android moves by at most
+	 * 1 % and at most once per 10 s (the first sample is taken as-is).
+	 */
+	soc = raw_soc;
+	if (kg8_ui_init) {
+		if (time_before(jiffies, kg8_fg_last_ui_jiffies +
+				msecs_to_jiffies(10000))) {
+			soc = kg8_fg_last_pct;
+		} else {
+			if (soc > kg8_fg_last_pct + 1)
+				soc = kg8_fg_last_pct + 1;
+			if (soc < kg8_fg_last_pct - 1)
+				soc = kg8_fg_last_pct - 1;
+			kg8_fg_last_pct = soc;
+			kg8_fg_last_ui_jiffies = jiffies;
+		}
+	} else {
+		kg8_fg_last_pct = soc;
+		kg8_fg_last_ui_jiffies = jiffies;
+		kg8_ui_init = true;
 	}
-	kg8_fg_last_pct = soc;
+
 	kg8_fallback_active = true;
 	gm.ui_soc = soc;
-	gm.soc = soc;
+	gm.soc = raw_soc;
 	battery_main.BAT_CAPACITY = soc;
+
+	if (time_after(jiffies, kg8_fg_last_log_jiffies +
+		       msecs_to_jiffies(30000))) {
+		kg8_fg_last_log_jiffies = jiffies;
+		pr_info("kg8_soc: vbat=%d cur=%d ocv=%d ocv_soc=%d car=%d raw=%d ui=%d\n",
+			vbat, cur, ocv, ocv_soc, car, raw_soc, soc);
+	}
 }
 
 void battery_update_psd(struct battery_data *bat_data)
