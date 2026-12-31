@@ -115,9 +115,22 @@ def build(stock, kernel, out_path, pad_to_stock=True, ramdisk=None):
     struct.pack_into("<I", header, 16, len(ramdisk))
     # KG8 bring-up: trace every initcall so a silent hang is identifiable
     cmdline = stock["cmdline"]
-    if b"initcall_debug" not in cmdline and len(cmdline) + 16 < 512:
+    extra = b""
+    if b"initcall_debug" not in cmdline:
+        extra += b" initcall_debug"
+    # The stock vendor partition ships prebuilt MTK connectivity modules
+    # (wlan_drv_gen4m, wmt_chrdev_wifi, wmt_drv, bt_drv, fmradio_drv,
+    # gps_drv) that were built against a kernel exporting OPPO-only
+    # symbols.  They cannot load cleanly and wlan_drv_gen4m partially
+    # registers a stale NVRAM handler before failing, which panics the
+    # kernel on the first WIFI_write.  The same drivers are already
+    # built into this kernel, so reject the vendor copies.
+    blacklist = b"module_blacklist=wlan_drv_gen4m,wmt_chrdev_wifi,wmt_drv,bt_drv,fmradio_drv,gps_drv,conninfra"
+    if blacklist not in cmdline:
+        extra += b" " + blacklist
+    if extra and len(cmdline) + len(extra) < 512:
         header[64:576] = b"\0" * 512
-        header[64:64 + len(cmdline) + 15] = cmdline + b" initcall_debug"
+        header[64:64 + len(cmdline) + len(extra)] = cmdline + extra
     if stock["rec_size"]:
         # recovery_dtbo_offset is relative to the start of the image
         rec_off = page + align(len(kernel), page) + align(len(ramdisk), page)
