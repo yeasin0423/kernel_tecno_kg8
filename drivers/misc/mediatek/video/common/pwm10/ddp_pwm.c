@@ -94,13 +94,9 @@ static atomic_t g_pwm_backlight[PWM_TOTAL_MODULE_NUM] = {
 	ATOMIC_INIT(-1), ATOMIC_INIT(-1) };
 static atomic_t g_pwm_en[PWM_TOTAL_MODULE_NUM] = {
 	ATOMIC_INIT(-1), ATOMIC_INIT(-1) };
-#ifdef OPLUS_FEATURE_MULTIBITS_BL
+/* KG8: stock PWM backlight is 12-bit (0..4095) */
 static atomic_t g_pwm_max_backlight[PWM_TOTAL_MODULE_NUM] = {
 	ATOMIC_INIT(4095), ATOMIC_INIT(4095) };
-#else
-static atomic_t g_pwm_max_backlight[PWM_TOTAL_MODULE_NUM] = {
-	ATOMIC_INIT(1023), ATOMIC_INIT(1023) };
-#endif
 static atomic_t g_pwm_is_power_on[PWM_TOTAL_MODULE_NUM] = {
 	ATOMIC_INIT(0), ATOMIC_INIT(0) };
 static atomic_t g_pwm_value_before_power_off[PWM_TOTAL_MODULE_NUM] = {
@@ -118,13 +114,9 @@ static atomic_t g_pwm_is_change_state[PWM_TOTAL_MODULE_NUM] = {
 #ifndef CONFIG_FPGA_EARLY_PORTING
 static atomic_t g_pwm_backlight[PWM_TOTAL_MODULE_NUM] = { ATOMIC_INIT(-1) };
 static atomic_t g_pwm_en[PWM_TOTAL_MODULE_NUM] = { ATOMIC_INIT(-1) };
-#ifdef OPLUS_FEATURE_MULTIBITS_BL
+/* KG8: stock PWM backlight is 12-bit (0..4095) */
 static atomic_t g_pwm_max_backlight[PWM_TOTAL_MODULE_NUM] = {
 	ATOMIC_INIT(4095) };
-#else
-static atomic_t g_pwm_max_backlight[PWM_TOTAL_MODULE_NUM] = {
-	ATOMIC_INIT(1023) };
-#endif
 static atomic_t g_pwm_is_power_on[PWM_TOTAL_MODULE_NUM] = { ATOMIC_INIT(0) };
 static atomic_t g_pwm_value_before_power_off[PWM_TOTAL_MODULE_NUM] = {
 	ATOMIC_INIT(0) };
@@ -218,7 +210,7 @@ static void disp_pwm_backlight_status(enum disp_pwm_id_t id,
 	} else {
 		/* Set dummy backlight value */
 		if (is_power_on == true)
-			high_width = 1023;
+			high_width = 4095;
 		else
 			high_width = 0;
 	}
@@ -259,7 +251,7 @@ static void disp_pwm_query_backlight(char *debug_output)
 				high_width = 0;
 		} else {
 			/* Set dummy backlight value */
-			high_width = 1023;
+			high_width = 4095;
 		}
 	} else {
 		/* Read vlaue before clock off */
@@ -337,8 +329,8 @@ static int disp_pwm_config_init(enum DISP_MODULE_ENUM module,
 	DISP_REG_MASK(cmdq, reg_base + DISP_PWM_CON_0_OFF, pwm_div << 16,
 	(0x3ff << 16));
 
-	/* 1024 levels */
-	DISP_REG_MASK(cmdq, reg_base + DISP_PWM_CON_1_OFF, 1023, 0x3ff);
+	/* KG8: 4096 levels (12-bit PWM, matches stock) */
+	DISP_REG_MASK(cmdq, reg_base + DISP_PWM_CON_1_OFF, 4095, 0xfff);
 	/* We don't init the backlight here until AAL/Android give */
 #endif
 	return 0;
@@ -456,44 +448,10 @@ static void disp_pwm_set_enabled(struct cmdqRecStruct *cmdq,
  *
  * Inputs:
  *  id		- DISP_PWM0 / DISP_PWM1
- *  level_1024	- Backlight value in [0, 1023]
+ *  level_1024	- Backlight value in [0, 4095]
  * Returns:
- *  PWM duty in [0, 1023]
+ *  PWM duty in [0, 4095]
  */
-/*
- * KG8: the MTK AAL/PQ userspace service maps the Android brightness slider
- * (1%..100%) onto FinalBacklight values in [128, 735] (observed on this
- * panel: 1% -> 128, 100% -> 735).  Feeding that straight to the 10-bit PWM
- * made the lowest setting far too bright (12.5% duty) and the top half of
- * the slider too flat.  Re-map the AAL output range onto a perceptual
- * (gamma ~2.0) curve: 128 -> 8 (dim), 735 -> 735 (unchanged maximum, so the
- * LED is never over-driven), and 50% -> ~371.  Values outside the AAL range
- * are passed through linearly so HBM/direct writes keep working.
- */
-static int disp_pwm_level_remap(enum disp_pwm_id_t id, int level_1024)
-{
-	int min_in = 128, max_in = 735;
-	int min_out = 8, max_out = 735;
-	int norm, out;
-
-	if (level_1024 <= 0)
-		return 0;
-	if (level_1024 >= max_in) {
-		if (level_1024 >= 1023)
-			return 1023;
-		return max_out + (level_1024 - max_in) *
-			(1023 - max_out) / (1023 - max_in);
-	}
-	if (level_1024 < min_in) {
-		out = min_out * level_1024 / min_in;
-		return out < 1 ? 1 : out;
-	}
-	norm = (level_1024 - min_in) * 1000 / (max_in - min_in);
-	out = min_out + (int)((long long)(max_out - min_out) * norm * norm /
-		1000000);
-	return out;
-}
-
 #define LOGBUFFERSIZE 384
 static void disp_pwm_log(int level_1024, int log_type)
 {
@@ -584,7 +542,7 @@ int disp_pwm_get_max_backlight(enum disp_pwm_id_t id)
 
 	return atomic_read(&g_pwm_max_backlight[index]);
 #else
-	return 1023;
+	return 4095;
 #endif
 }
 
@@ -657,19 +615,17 @@ int disp_pwm_set_backlight_cmdq(enum disp_pwm_id_t id,
 		else if (level_1024 < 0)
 			level_1024 = 0;
 
-		level_1024 = disp_pwm_level_remap(id, level_1024);
-
 		reg_base = pwm_get_reg_base(id);
 
 		if (level_1024 > 0) {
 			DISP_REG_MASK(cmdq, reg_base + DISP_PWM_CON_1_OFF,
-				level_1024 << 16, 0x1fff << 16);
+				level_1024 << 16, 0x3fff << 16);
 
 			disp_pwm_set_enabled(cmdq, id, 1);
 		} else {
 			/* Avoid to set 0 */
 			DISP_REG_MASK(cmdq, reg_base + DISP_PWM_CON_1_OFF,
-				1 << 16, 0x1fff << 16);
+				1 << 16, 0x3fff << 16);
 			/* To save power */
 			disp_pwm_set_enabled(cmdq, id, 0);
 		}
@@ -952,7 +908,7 @@ static void disp_pwm_test_pin_mux(void)
 	mt_set_gpio_dir(GPIO186, GPIO_DIR_OUT);
 #endif
 	DISP_REG_MASK(NULL, reg_base + DISP_PWM_CON_1_OFF, 512 << 16,
-	0x1fff << 16);
+	0x3fff << 16);
 	DISP_REG_MASK(NULL, reg_base + DISP_PWM_EN_OFF, 0x1, 0x1);
 	DISP_REG_MASK(NULL, reg_base + DISP_PWM_DEBUG, 3, 0x3);
 	DISP_REG_MASK(NULL, reg_base + DISP_PWM_COMMIT_OFF, 1, ~0);

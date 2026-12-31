@@ -558,6 +558,9 @@ static int ocp81375_operate(int channel, int enable)
 		ocp81375_timer_start(OCP81375_CHANNEL_CH2, ktime);
 	}
 	ocp81375_enable(channel);
+	pr_info("%s ch=%d enable=%d en_ch1=%d en_ch2=%d decouple=%d\n",
+		__func__, channel, enable, ocp81375_en_ch1,
+		ocp81375_en_ch2, ocp81375_decouple_mode);
 
 	return 0;
 }
@@ -581,18 +584,18 @@ static int ocp81375_ioctl(unsigned int cmd, unsigned long arg)
 		break;
 
 	case FLASH_IOC_SET_DUTY:
-		pr_debug("FLASH_IOC_SET_DUTY(%d): %d\n",
+		pr_info("FLASH_IOC_SET_DUTY(ch=%d): %d\n",
 				channel, (int)fl_arg->arg);
 		ocp81375_set_level(channel,fl_arg->arg);
 		break;
 
 	case FLASH_IOC_SET_SCENARIO:
-		pr_debug("FLASH_IOC_SET_SCENARIO(%d): %d\n",
+		pr_info("FLASH_IOC_SET_SCENARIO(ch=%d): %d\n",
 				channel, (int)fl_arg->arg);
 		ocp81375_set_scenario(fl_arg->arg);
 		break;
 	case FLASH_IOC_SET_ONOFF:
-		pr_debug("FLASH_IOC_SET_ONOFF(%d): %d\n",
+		pr_info("FLASH_IOC_SET_ONOFF(ch=%d): %d\n",
 				channel, (int)fl_arg->arg);
 		ocp81375_operate(channel, fl_arg->arg);
 		break;

@@ -690,6 +690,9 @@ static long _flashlight_ioctl(
 			flashlight_get_type_index(fl_arg.type_id),
 			flashlight_get_ct_index(fl_arg.ct_id));
 	mutex_unlock(&fl_mutex);
+	pr_info("ioctl nr=%d type_id=%d ct_id=%d arg=%d -> %s\n",
+		_IOC_NR(cmd), fl_arg.type_id, fl_arg.ct_id, fl_arg.arg,
+		fdev ? "found" : "none");
 	if (!fdev) {
 		pr_info_ratelimited("Find no flashlight device\n");
 		return -EINVAL;

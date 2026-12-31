@@ -1170,6 +1170,9 @@ void fg_custom_init_from_header(void)
 			g_temperature[i];
 		fg_table_cust_data.fg_profile[i].q_max =
 			g_Q_MAX[i][gm.battery_id];
+		/* KG8: stock cell is 5000 mAh; donor default was 2946 mAh */
+		if (fg_table_cust_data.fg_profile[i].q_max < 4000)
+			fg_table_cust_data.fg_profile[i].q_max = 5000;
 		fg_table_cust_data.fg_profile[i].q_max_h_current =
 			g_Q_MAX_H_CURRENT[i][gm.battery_id];
 		fg_table_cust_data.fg_profile[i].pseudo1 =
@@ -4654,8 +4657,10 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 		soc_type = msg->fgd_subcmd_para1;
 
 		memcpy(&daemon_soc, &msg->fgd_data[0], sizeof(daemon_soc));
-		if (soc_type == 0)
+		if (soc_type == 0) {
 			gm.soc = (daemon_soc + 50) / 100;
+			kg8_apply_fallback_soc();
+		}
 
 		bm_err(
 		"[fg_res]FG_DAEMON_CMD_SET_KERNEL_SOC = %d %d, type:%d\n",
@@ -4684,8 +4689,11 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 
 		if (gm.disableGM30 == true)
 			gm.ui_soc = 50;
-		else
+		else {
 			gm.ui_soc = (daemon_ui_soc + 50) / 100;
+			/* KG8: keep the kernel OCV+coulomb SOC authoritative */
+			kg8_apply_fallback_soc();
+		}
 
 		/* when UISOC changes, check the diff time for smooth */
 		if (old_uisoc != gm.ui_soc) {

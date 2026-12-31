@@ -40,7 +40,7 @@
 /****************************************************************************
  * variables
  ***************************************************************************/
-#define MT_LED_LEVEL_BIT 10
+#define MT_LED_LEVEL_BIT 12
 
 #ifndef CONFIG_MTK_PWM
 #define CLK_DIV1 0
@@ -76,7 +76,7 @@ static int debug_enable_led = 1;
  * for DISP backlight High resolution
  *****************************************************************************/
 #ifdef LED_INCREASE_LED_LEVEL_MTKPATCH
-#define LED_INTERNAL_LEVEL_BIT_CNT 10
+#define LED_INTERNAL_LEVEL_BIT_CNT 12
 #endif
 /* Fix dependency if CONFIG_MTK_LCM not ready */
 void __weak disp_aal_notify_backlight_changed(int bl_1024) {};
@@ -143,13 +143,15 @@ int setMaxbrightness(int max_level, int enable)
 	}
 #else
 	LEDS_DRV_DEBUG("%s go through AAL\n", __func__);
-	#ifndef OPLUS_FEATURE_MULTIBITS_BL
-	/* Zhijun.Ye@MM.Display.LCD.Machine, 2020/09/23, modify for multibits backlight */
-	disp_bls_set_max_backlight(((((1 << LED_INTERNAL_LEVEL_BIT_CNT) -
-				      1) * max_level + 127) / 255));
-	#else /* OPLUS_FEATURE_MULTIBITS_BL */
-	disp_bls_set_max_backlight(LED_FULL);
-	#endif /* OPLUS_FEATURE_MULTIBITS_BL */
+	/*
+	 * KG8: the stock 12-bit pipeline stores the max level verbatim
+	 * (stock setMaxbrightness() is an identity mapping).  Thermal
+	 * callers still pass 8-bit values (255/178/102/25), so widen
+	 * those to the 12-bit PWM scale.
+	 */
+	if (max_level <= 255)
+		max_level = (max_level * 4095 + 127) / 255;
+	disp_bls_set_max_backlight(max_level);
 #endif
 	return 0;
 }
@@ -231,8 +233,12 @@ static void mt65xx_led_set(struct led_classdev *led_cdev,
 		if (limit_flag == 0) {
 			last_level = level;
 		} else {
-			if (limit < current_level) {
-				level = limit;
+			/* limit is 8-bit, level is 12-bit (KG8) */
+			unsigned int limit12 = (limit << (MT_LED_LEVEL_BIT - 8)) |
+				(limit >> (16 - MT_LED_LEVEL_BIT));
+
+			if (limit12 < current_level) {
+				level = limit12;
 				LEDS_DRV_DEBUG
 				    ("limit backlight to level=%d\n", level);
 			}

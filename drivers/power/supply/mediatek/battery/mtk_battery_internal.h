@@ -1115,6 +1115,8 @@ extern void fg_ocv_query_soc(int ocv);
 extern void fg_int_event(struct gauge_device *gauge_dev, enum gauge_event evt);
 extern int mtk_get_bat_health(void);
 extern int mtk_get_bat_show_ag(void);
+/* KG8 kernel-side SOC fallback (mtk_battery.c) */
+extern void kg8_apply_fallback_soc(void);
 
 
 /* GM3 simulator */

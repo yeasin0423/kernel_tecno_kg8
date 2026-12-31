@@ -594,7 +594,7 @@ static int kg8_qmax_mah(void)
 	return qmax;
 }
 
-static void kg8_apply_fallback_soc(void)
+void kg8_apply_fallback_soc(void)
 {
 	int vbat, cur, car, qmax, ocv, ocv_soc;
 	int soc, soc_x100, delta, err;
@@ -602,15 +602,14 @@ static void kg8_apply_fallback_soc(void)
 	if (gm.fixed_uisoc != 0xffff)
 		return;
 	/*
-	 * Only fall back while the vendor gauge has not supplied a value.
-	 * Once the fallback has run, keep refreshing it: the gauge ABI
-	 * mismatch is permanent.
+	 * KG8: the vendor fuelgauged daemon runs but its FG data ABI does not
+	 * match this tree (it logs "FG Version not match" / table size
+	 * mismatch), so its SOC drops far too fast (95 % at 4.42 V while the
+	 * coulomb counter moved only ~0.3 %).  Keep our kernel-side
+	 * OCV+coulomb SOC authoritative and rate-limit it to 2 Hz.
 	 */
-	if (gm.ui_soc >= 0 && !kg8_fallback_active)
-		return;
-
 	if (kg8_fallback_active &&
-	    time_before(jiffies, kg8_fg_last_jiffies + msecs_to_jiffies(1000)))
+	    time_before(jiffies, kg8_fg_last_jiffies + msecs_to_jiffies(500)))
 		return;
 	kg8_fg_last_jiffies = jiffies;
 

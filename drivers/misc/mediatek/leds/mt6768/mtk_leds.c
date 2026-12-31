@@ -877,24 +877,6 @@ void mt_mt65xx_led_set(struct led_classdev *led_cdev, enum led_brightness level)
 	/* unsigned long flags; */
 	/* spin_lock_irqsave(&leds_lock, flags); */
 
-	/*
-	 * KG8: the Android lights HAL writes 12-bit brightness (0..4095) to
-	 * the lcd-backlight node, while the rest of this driver maps a 0..255
-	 * value onto the 10-bit PWM / AAL notification.  Normalise the input
-	 * first, otherwise every value >= 64 saturates the AAL notification
-	 * at 1023 and the brightness slider has no effect above ~6 %.
-	 */
-	if (strcmp(led_data->cust.name, "lcd-backlight") == 0 &&
-	    led_cdev->max_brightness > 255) {
-		int max_in = led_cdev->max_brightness;
-
-		if (level > max_in)
-			level = max_in;
-		if (level < 0)
-			level = 0;
-		level = (level * 255 + max_in / 2) / max_in;
-	}
-
 	/* do something only when level is changed */
 	if (led_data->level == level) {
 		LEDS_DEBUG("no level change,do nothing\n");
@@ -916,9 +898,12 @@ void mt_mt65xx_led_set(struct led_classdev *led_cdev, enum led_brightness level)
 	backlight_debug_log(led_data->level, level);
 
 	#ifndef OPLUS_FEATURE_MULTIBITS_BL
-	/* Zhijun.Ye@MM.Display.LCD.Machine, 2020/09/23, remove for multibits backlight */
-	disp_pq_notify_backlight_changed((((1 << MT_LED_INTERNAL_LEVEL_BIT_CNT)
-					    - 1) * level + 127) / 255);
+	/*
+	 * KG8: stock passes the 12-bit LED level straight through to PQ and
+	 * AAL (identity mapping); scaling it to a narrower bit width makes
+	 * the AAL service disagree with the lights HAL and breaks the slider.
+	 */
+	disp_pq_notify_backlight_changed(level);
 	#else /* OPLUS_FEATURE_MULTIBITS_BL */
 	/* Longyajun@ODM.HQ.Multimedia.LCM 2020/05/06 modified for 4095 steps backlight */
 	if(oplus_display_twelvebits_support){
@@ -931,10 +916,8 @@ void mt_mt65xx_led_set(struct led_classdev *led_cdev, enum led_brightness level)
 	#endif /* OPLUS_FEATURE_MULTIBITS_BL */
 #ifdef CONFIG_MTK_AAL_SUPPORT
 	#ifndef OPLUS_FEATURE_MULTIBITS_BL
-	/* Zhijun.Ye@MM.Display.LCD.Machine, 2020/09/23, modify for multibits backlight */
-	disp_aal_notify_backlight_changed((((1 <<
-					MT_LED_INTERNAL_LEVEL_BIT_CNT)
-					    - 1) * level + 127) / 255);
+	/* KG8: 12-bit level, identity mapping like stock */
+	disp_aal_notify_backlight_changed(level);
 	#else /* OPLUS_FEATURE_MULTIBITS_BL */
 	/*
 	modify for silence mode.

@@ -55,7 +55,8 @@ typedef int (*cust_set_brightness) (int level);
 /* Longyajun@ODM.HQ.Multimedia.LCM 2020/05/06 modified for 4095 steps backlight */
 #define MT_LED_INTERNAL_LEVEL_BIT_CNT_SALA 12
 #else /* OPLUS_FEATURE_MULTIBITS_BL */
-#define MT_LED_INTERNAL_LEVEL_BIT_CNT 10
+/* KG8: stock uses a 12-bit (0..4095) backlight pipeline */
+#define MT_LED_INTERNAL_LEVEL_BIT_CNT 12
 #endif /* OPLUS_FEATURE_MULTIBITS_BL */
 #endif
 

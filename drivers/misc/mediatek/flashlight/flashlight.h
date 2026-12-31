@@ -51,7 +51,7 @@
 #define FLASHLIGHT_MAX_DUTY_NUM 40
 
 /* flashlight arguments */
-#define FLASHLIGHT_TYPE_MAX 2
+#define FLASHLIGHT_TYPE_MAX 3
 #define FLASHLIGHT_CT_MAX 3
 #define FLASHLIGHT_PART_MAX 2
 struct flashlight_user_arg {

@@ -110,30 +110,43 @@ otherwise.
 - [x] Flashlight: rear LED from Quick Settings torch **and** camera flash
 - [x] Basic charging through the MTK PMIC path (USB), battery temperature
 
-### Fixes pending device verification (build 32)
+### Fixes pending device verification (build 33)
 
-- [ ] **Brightness curve**: build 31 made 1 % dim, but 50–100 % were identical.
-      Root cause: the Android 11 lights HAL writes 12-bit brightness (0–4095)
-      to `lcd-backlight`, while the old MTK LED driver registered
-      `max_brightness = 255` and clamped everything ≥ 6 % to 255, so the AAL
-      service always received 1023. Fixed by exposing 4095 steps and
-      normalising the input; PWM remap range updated to the observed AAL
-      output `[128, 735]`.
-- [ ] **Battery percentage**: build 31 still used the donor Realme 2946 mAh
-      `q_max` (the KG8 DT has no `g_Q_MAX`) and a donor OCV curve that read
-      100 % from 4.30 V. Fixed: `q_max` = 5000 mAh for the KG8 cell and a new
-      OCV→SOC table derived from the stock KG8 DT profile (25 °C). The vendor
-      `fuelgauged` daemon still rejects this tree's GM3 ABI
-      (`FG Version not match`), so the kernel fallback (OCV anchor + MT6358
-      coulomb counter integration) remains in use.
-- [ ] **Front-camera flash**: build 31 mapped the second LED to
-      `type 0 / ct 1`, but the stock table (and the camera HAL) use
-      `type 1 / ct 0` → channel 0. Table restored to the stock
-      `flashlight_id[]` entries.
-- [ ] **Thermal**: build 31's permissive cmdline never took effect
-      (`CONFIG_SECURITY_SELINUX_DEVELOP` is not set and the LK does not pass
-      `extra_cmdline`), yet the thermal HAL is up and reporting temperatures
-      under enforcing, so the permissive workaround is not needed.
+Build 32 results on device: the 50–100 % "identical brightness" symptom is
+gone (slider now changes brightness across the range), but brightness still
+ramps/jumps oddly, front-camera flash is still dead, and battery percentage
+is still wrong. Root causes found from the run 32 logs + stock vmlinux:
+
+- [ ] **Brightness (12-bit pipeline)**: the MTK AAL/PQ userspace service
+      already sends 12-bit `FinalBacklight` values (e.g. 3232 at ~79 %), but
+      the tree clamped everything to 10 bits in several places
+      (`max_brightness` was fixed in build 32, yet `disp_pwm_set_backlight_cmdq`
+      still clamped to 1023, `backlight_brightness_set` clamped to 1023,
+      `mt_mt65xx_led_set` scaled 12-bit → 0..255 before notifying AAL, and
+      the PWM period was 1023). The AAL service's real value and the clamped
+      1023 alternated in the logs, which is the visible jumping. Stock
+      vmlinux confirms a pure 12-bit identity pipeline: LED set passes
+      0..4095 straight to PQ/AAL, PWM max is 4095, `CON_1` period is 0xfff,
+      and the duty field is written with mask `0x3fff << 16`. All of these
+      are now aligned to stock, and the build 32 gamma remap was removed.
+- [ ] **Battery percentage**: `fuelgauged` runs and overwrites `gm.ui_soc`
+      every second even though its GM3 ABI check fails (`FG Version not
+      match`, table size 39020 vs 14820), and its SOC drops far too fast
+      (97 → 95 in 4 min while the MT6358 coulomb counter moved only
+      ~14 mAh ≈ 0.3 % of 5000 mAh). The kernel OCV+coulomb fallback was
+      skipped whenever the daemon had set `ui_soc`. Now the fallback is
+      always authoritative (called after every daemon SOC/UISOC update,
+      rate-limited to 2 Hz), and the FG profile `q_max` is forced to
+      5000 mAh so the daemon's table is consistent too.
+- [ ] **Front-camera flash**: build 32's `flashlight_id[]` table matches
+      stock exactly (`type 0 → ch 1`, `type 1 → ch 0`, decouple = 1), and the
+      camera HAL only issues `FLASH_IOC_GET_DUTY_NUMBER` at boot in the
+      captured logs; `SET_DUTY`/`SET_ONOFF` were `pr_debug` so we cannot see
+      whether the front-flash request reaches the driver. Build 33 raises
+      `FLASHLIGHT_TYPE_MAX` to 3 (stock) and logs every flashlight ioctl
+      (`nr`, `type_id`, `ct_id`, `arg`, lookup result, channel, enable
+      state) at `pr_info`, so the next run will show exactly what the camera
+      HAL sends for the front flash.
 
 ### Known gaps / next steps
 
@@ -152,7 +165,8 @@ otherwise.
 |---|---|---|---|
 | 30 | `751158066` | yes | Display, touch, keys, Wi-Fi, cameras, fingerprint (slow), charging. Flashlight lit the front LED only; brightness 1 % too bright and 50–100 % flat; battery jumped; thermal SELinux denials. |
 | 31 | `7815f96c0` | yes | Rear flashlight works (torch + camera); fingerprint fine; 1 % brightness fixed. 50–100 % still identical; battery % still wrong; front-camera flash dead; thermal HAL works in enforcing. |
-| 32 | `43d328c9d` | no | Built (CI run `52955370091`, artifact `kg8-kernel-32`, sha256 `6433e659bf8e771acce3762c52dcefa7958b9e06a500fa76385a0472c0c4723e`): 12-bit brightness input fix, 5000 mAh + KG8 OCV curve, stock flashlight table (front flash), PWM remap `[128, 735]`. |
+| 32 | `43d328c9d` | yes | 50–100 % brightness now differ (12-bit input accepted), but brightness ramps/jumps because the rest of the pipeline stayed 10-bit; front-camera flash still dead; battery % still drops too fast (daemon overrides kernel fallback). |
+| 33 | pending | no | Pending: full 12-bit identity brightness pipeline (stock-aligned PWM period/mask/max 4095, no remap), kernel SOC made authoritative over `fuelgauged` + 5000 mAh FG profile, flashlight ioctl diagnostics + `FLASHLIGHT_TYPE_MAX` 3. |
 
 ## Credits / license
 
