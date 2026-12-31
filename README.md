@@ -166,7 +166,7 @@ is still wrong. Root causes found from the run 32 logs + stock vmlinux:
 | 30 | `751158066` | yes | Display, touch, keys, Wi-Fi, cameras, fingerprint (slow), charging. Flashlight lit the front LED only; brightness 1 % too bright and 50–100 % flat; battery jumped; thermal SELinux denials. |
 | 31 | `7815f96c0` | yes | Rear flashlight works (torch + camera); fingerprint fine; 1 % brightness fixed. 50–100 % still identical; battery % still wrong; front-camera flash dead; thermal HAL works in enforcing. |
 | 32 | `43d328c9d` | yes | 50–100 % brightness now differ (12-bit input accepted), but brightness ramps/jumps because the rest of the pipeline stayed 10-bit; front-camera flash still dead; battery % still drops too fast (daemon overrides kernel fallback). |
-| 33 | pending | no | Pending: full 12-bit identity brightness pipeline (stock-aligned PWM period/mask/max 4095, no remap), kernel SOC made authoritative over `fuelgauged` + 5000 mAh FG profile, flashlight ioctl diagnostics + `FLASHLIGHT_TYPE_MAX` 3. |
+| 33 | `defbc5bca` | no | Built (CI run `52960593375`, artifact `kg8-kernel-33`, sha256 `a89bd16134d36a67b39f52c74f6fb9ef2a9d0b754a0d9e5095a7a9b57af3670e`): full 12-bit identity brightness pipeline (stock-aligned PWM period/mask/max 4095, no remap), kernel SOC made authoritative over `fuelgauged` + 5000 mAh FG profile, flashlight ioctl diagnostics + `FLASHLIGHT_TYPE_MAX` 3. |
 
 ## Credits / license
 
