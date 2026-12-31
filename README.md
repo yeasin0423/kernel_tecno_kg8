@@ -108,29 +108,21 @@ otherwise.
 - [x] Cameras: rear + front (image capture; mirror and colour fixed)
 - [x] Fingerprint (Silead HAL + in-kernel `tran_fp`), responsive after build 31
 - [x] Flashlight: rear LED from Quick Settings torch **and** camera flash
+- [x] Battery percentage and cycle count from the stock `fuelgauged` daemon (build 36)
 - [x] Basic charging through the MTK PMIC path (USB), battery temperature
+- [ ] AC / fast charging (RT9470D + HL7138 drivers not built yet, see below)
 
-### Fixes pending device verification (build 36)
+### Build 36 verified on device
 
-Build 35 results on device: battery percentage was still wrong and
-Settings showed **battery cycle count 0** (stock kernel shows 700+).
-The run 35 log showed the real root cause:
+Build 36 (commit `f90947b05`) fixed the stock `fuelgauged` daemon ABI. Run 36
+logs confirm:
 
-```
-MTK_FG: GM3[fgauge_version_check]FG Version not match =>
-  cmds:88 87 table:764 664 kcmds:16 14 get:12 10,set:1016 1016
-fg_daemon_get_data type:0, tsize:14820 size:2048 idx:0
-size is different 39020 14820
-```
+- no `FG Version not match` / `size is different` lines in dmesg;
+- `POWER_SUPPLY_CAPACITY` matches Android (`level 80`, `ui_soc 8013`) and
+  `POWER_SUPPLY_CYCLE_COUNT=933` (stock shows 700+);
+- brightness, rear/front flashlight, fingerprint and camera still work.
 
-The stock vendor `fuelgauged` daemon rejects this kernel because this tree
-is a newer MTK release with a different GM3 daemon ABI (88 daemon cmds,
-764-byte custom data, 16 kernel cmds, 12 COMM_INT get types, 39020-byte
-profile table).  Because the daemon refuses to talk, it never sends
-`SET_KERNEL_UISOC` (so SOC never comes from the real gauge algorithm) and
-never sends `FG_SET_BAT_CYCLES` (so `POWER_SUPPLY_CYCLE_COUNT` stays 0).
-
-- [ ] **Stock daemon ABI (build 36)**: kernel now translates at the daemon
+- [x] **Stock daemon ABI (build 36)**: kernel now translates at the daemon
       boundary:
       - enum counts reduced to stock values 87 / 14 / 10 by excluding the
         donor-only entries (`FG_DAEMON_CMD_GET_BH_DATA`,
@@ -145,18 +137,35 @@ never sends `FG_SET_BAT_CYCLES` (so `POWER_SUPPLY_CYCLE_COUNT` stays 0).
       - `SEND_DATA` accepts the stock 15484-byte blob (664 + 14820);
       - the kernel OCV fallback turns itself off once the daemon sends
         `SET_KERNEL_UISOC` (and resumes only if the daemon is silent > 60 s).
-      Expected: no `FG Version not match`, no `size is different`,
-      `kg8_soc` lines disappear, `FG_DAEMON_CMD_SET_KERNEL_UISOC` appears,
-      Settings cycle count shows 700+, percentage matches stock.
 
-Build 35 verified: front flash + slide brightness still fine.
+### Next: charger ICs and fast charging (build 37 candidate)
+
+Run 36 logs show charging is stuck at USB SDP (500 mA, `Charging slowly`) even
+when an AC adapter is attached. Root cause from the logs and the stock kernel:
+
+- `mtk_charger` prints `*** Error : can't find primary charger ***` and
+  `pca_mtk_chg_probe get primary_chg fail`; `charger_thread` then logs
+  `setting:500 500 type:1` and `mtk_pe20_check_charger: stop ... chr_type = 1`.
+- Build 36 has **zero** `rt9471` / `hl7138` symbols (stock vmlinux has both).
+  `kg8_defconfig` keeps the stock symbol `CONFIG_CHARGER_RT9470D=y`, which this
+  tree's Kconfig does not define, while `CONFIG_CHARGER_RT9471` is not set and
+  `rt9471.o` is missing from the charger Makefile.
+- Charger type detection is also stubbed: MT6358 `pmic_dummy_chr_type_det.c`
+  always returns `STANDARD_HOST`, whereas the stock
+  `hw_charging_get_charger_type()` calls `charger_dev_get_ext_chgtyp()` on the
+  primary charger and stock RT9471 implements `mtk_ext_chgdet()` (BC1.2 via
+  `DPDMDET` 0x0E / `STATUS` 0x0F). Without it `chr_type` stays 1, so AC
+  current limits and PE+/PE+2.0 never start.
+
+Planned fix: add `rt9471.o` (`CONFIG_CHARGER_RT9471=y`), add the
+`get_ext_chgtyp` charger op + BC1.2 port-status reporting, and later port the
+HL7138 divider-charger driver for 33 W direct charging.
 
 ### Known gaps / next steps
 
-- [ ] Battery gauge ABI: match the KG8-era GM3 gauge ABI so `fuelgauged`
-      drives SOC instead of the kernel fallback (currently OCV + coulomb
-      counter).
-- [ ] Charger ICs: RT9470D + HL7138 (currently MT6358/PMIC charging only)
+- [ ] Charger ICs: build RT9470D (rt9471.c) and HL7138 divider-charger drivers
+      and restore stock charger-type detection (BC1.2) so AC / PE+ fast
+      charging works (currently USB SDP 500 mA only).
 - [ ] Transsion extras: `TRAN_*` drivers, `F2FS_TRAN_GC`, `tran_gc`
 - [ ] Audio, sensors, GPS/FM: unverified / not ported yet
 - [ ] Vendor `.ko` modules: align vermagic/CRCs or build in-tree equivalents
@@ -172,7 +181,7 @@ Build 35 verified: front flash + slide brightness still fine.
 | 33 | `defbc5bca` | yes | **Brightness fixed** (1/25/50/75/100 % all distinct, no jumps); rear torch + camera flash + fingerprint fine. Battery % still dropped 100 -> 98 in 3 min while plugged in (fallback used instantaneous current + per-call OCV correction). Front flash still dead: camera HAL uses vendor ioctl nr 254, which the kernel rejected with `-ENOTTY`. |
 | 34 | `90d92a5f8` | yes | **Front flash fixed** (vendor ioctl nr 254 slide control works, 0 ioctl errors, no crashes). Battery SOC still rose 76 -> 83 in 2 min: the average-current helper returns 0.1 mA units and the IR drop was 10x too large. |
 | 35 | `8afa5eb06` | no | Built (CI run `52972191675`, artifact `kg8-kernel-35`, sha256 `5f9a7ff78447f7d852f771beb6654ce58c65197479b6373e0a50bd5eea749d44`): battery SOC with instantaneous current in mA, measured 150 mOhm ESR, filtered OCV, 1 % deadband, avg current /10, expanded `kg8_soc` log. Expected ~89 % at 4.306 V rested OCV. |
-| 36 | `f90947b05` | no | Built (CI run `52978535484`, artifact `kg8-kernel-36`, sha256 `6769f06b7f16c0c8774587ceef21cdbac7f3531b02d70be7454f6c222f624417`): stock fuelgauged daemon ABI (87/14/10 enums, 664-byte custom data, 14820-byte profile table, SEND_DATA blob, fallback disabled when daemon active). Should restore stock SOC and battery cycle count. |
+| 36 | `f90947b05` | yes | **Battery percentage and cycle count fixed** (`CAPACITY` matches Android, `CYCLE_COUNT=933`, no daemon ABI errors). Brightness, flashlight, camera, fingerprint still fine. Charging stuck at USB SDP 500 mA: RT9471/HL7138 drivers not built and MT6358 charger-type detection stubbed (see next steps). |
 
 ## Credits / license
 
