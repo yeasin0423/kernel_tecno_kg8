@@ -7,6 +7,10 @@
 
 #include <linux/module.h>
 #include <linux/pm_runtime.h>
+#include <linux/gpio.h>
+#include <linux/of_gpio.h>
+#include <linux/delay.h>
+#include <linux/spinlock.h>
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
 
@@ -15,6 +19,7 @@
 #include "mt6768-afe-gpio.h"
 #include "../../codecs/mt6358.h"
 #include "../common/mtk-sp-spk-amp.h"
+#include "../common/mtk-sp-common.h"
 
 /*
  * if need additional control for the ext spk amp that is connected
@@ -22,6 +27,188 @@
  * mt6768_mt6358_spk_amp_event()
  */
 #define EXT_SPK_AMP_W_NAME "Ext_Speaker_Amp"
+
+/*
+ * Transsion external speaker amp control.
+ *
+ * The stock KG8 kernel drives the external speaker PA from
+ * mt6768_mt6358_spk_amp_event() using GPIOs described by the
+ * "tran_audio,audio" DT node (extamp_gpio, amp_type_gpio and the
+ * extamp mode counts).  Without this sequence the codec path is powered
+ * (mt6358 HP/lineout) but the speaker amplifier stays disabled and the
+ * phone is completely silent on the speaker.
+ */
+static int tran_extamp_gpio = -1;
+static int tran_dual_speaker_gpio = -1;
+static int tran_normal_mode = -1;
+static int tran_speech_mode = -1;
+static int tran_receiver_mode = -1;
+static int tran_amp_type_gpio = -1;
+static int tran_amp_pa_type;	/* 0: AW PA, 1: FS PA */
+static bool tran_loopback;
+static DEFINE_SPINLOCK(tran_extamp_lock);
+
+static void tran_gpio_set(int gpio, int value)
+{
+	if (gpio >= 0)
+		gpiod_set_raw_value(gpio_to_desc(gpio), value);
+}
+
+static int tran_extamp_mode_for(int mode)
+{
+	switch (mode) {
+	case 0:
+		return tran_normal_mode;
+	case 1:
+		return tran_speech_mode;
+	case 2:
+		return tran_receiver_mode;
+	default:
+		return 0;
+	}
+}
+
+/* Single speaker PA power-up pulse sequence on extamp_gpio */
+static void tran_auddrv_gpio_single_speaker_sel(int enable, int mode)
+{
+	int count = tran_extamp_mode_for(mode);
+	int i;
+
+	if (enable) {
+		if (tran_amp_pa_type == 1) {
+			tran_gpio_set(tran_extamp_gpio, 1);
+			udelay(300);
+		}
+		for (i = 0; i < count; i++) {
+			tran_gpio_set(tran_extamp_gpio, 0);
+			udelay(tran_amp_pa_type == 1 ? 10 : 2);
+			tran_gpio_set(tran_extamp_gpio, 1);
+			udelay(tran_amp_pa_type == 1 ? 10 : 2);
+		}
+	} else {
+		tran_gpio_set(tran_extamp_gpio, 0);
+	}
+}
+
+static void tran_ext_amp_sel(int enable, int mode)
+{
+	int count = tran_extamp_mode_for(mode);
+	int i;
+
+	if (tran_extamp_gpio < 0 || tran_normal_mode < 0 ||
+	    tran_speech_mode < 0)
+		return;
+
+	if (!tran_loopback)
+		tran_auddrv_gpio_single_speaker_sel(enable, mode);
+
+	if (tran_dual_speaker_gpio < 0)
+		return;
+
+	if (enable) {
+		if (tran_amp_pa_type == 1) {
+			tran_gpio_set(tran_extamp_gpio, 1);
+			udelay(300);
+		}
+		for (i = 0; i < count; i++) {
+			tran_gpio_set(tran_dual_speaker_gpio, 0);
+			udelay(tran_amp_pa_type == 1 ? 10 : 2);
+			tran_gpio_set(tran_dual_speaker_gpio, 1);
+			udelay(tran_amp_pa_type == 1 ? 10 : 2);
+		}
+	} else {
+		tran_gpio_set(tran_extamp_gpio, 0);
+	}
+}
+
+static void tran_ext_amp_disable(void)
+{
+	if (tran_extamp_gpio < 0 || tran_normal_mode < 0 ||
+	    tran_speech_mode < 0)
+		return;
+
+	tran_gpio_set(tran_extamp_gpio, 0);
+	if (tran_dual_speaker_gpio >= 0)
+		tran_gpio_set(tran_dual_speaker_gpio, 0);
+	udelay(500);
+}
+
+static void tran_parse_dts_node(struct device *dev)
+{
+	struct device_node *np;
+	int val = 0;
+
+	np = of_find_compatible_node(NULL, NULL, "tran_audio,audio");
+	if (!np) {
+		dev_err(dev, "tran_parse_dts_node: tran_audio node not found\n");
+		return;
+	}
+
+	tran_extamp_gpio = of_get_named_gpio_flags(np, "extamp_gpio", 0, NULL);
+	tran_dual_speaker_gpio = of_get_named_gpio_flags(np,
+					"dual_speaker_gpio", 0, NULL);
+	tran_amp_type_gpio = of_get_named_gpio_flags(np,
+					"amp_type_gpio", 0, NULL);
+
+	if (tran_amp_type_gpio >= 1) {
+		val = gpiod_get_raw_value(gpio_to_desc(tran_amp_type_gpio));
+		dev_info(dev,
+			 "tran_parse_dts_node() pa_type_gpio = %d, value = %d\n",
+			 tran_amp_type_gpio, val);
+	}
+
+	if (tran_amp_type_gpio >= 1 && val == 0) {
+		tran_amp_pa_type = 1;
+		dev_info(dev, "tran_parse_dts_node() use fs pa\n");
+		if (of_property_read_u32(np, "fs_extamp_mode",
+					 &tran_normal_mode))
+			dev_err(dev, "Cannot find fs_extamp_mode!\n");
+		if (of_property_read_u32(np, "fs_extamp_speech_mode",
+					 &tran_speech_mode))
+			dev_err(dev, "Cannot find fs_extamp_speech_mode!\n");
+		if (of_property_read_u32(np, "fs_receiver_mode",
+					 &tran_receiver_mode))
+			dev_err(dev, "Cannot find fs_receiver_mode!\n");
+	} else {
+		tran_amp_pa_type = 0;
+		dev_info(dev, "tran_parse_dts_node() use aw pa\n");
+		if (of_property_read_u32(np, "extamp_mode",
+					 &tran_normal_mode))
+			dev_err(dev, "Cannot find extamp_mode!\n");
+		if (of_property_read_u32(np, "extamp_speech_mode",
+					 &tran_speech_mode))
+			dev_err(dev, "Cannot find extamp_speech_mode!\n");
+		if (of_property_read_u32(np, "receiver_mode",
+					 &tran_receiver_mode))
+			dev_err(dev, "Cannot find receiver_mode!\n");
+	}
+
+	dev_info(dev,
+		 "tran_parse_dts_node gpio = %d dualspeaker_gpio %d speech_mode = %d, normal_mode = %d\n",
+		 tran_extamp_gpio, tran_dual_speaker_gpio,
+		 tran_speech_mode, tran_normal_mode);
+
+	if (tran_amp_pa_type == 1) {
+		unsigned long flags;
+
+		spin_lock_irqsave(&tran_extamp_lock, flags);
+		if (tran_extamp_gpio >= 0) {
+			tran_gpio_set(tran_extamp_gpio, 0);
+			udelay(20);
+			tran_gpio_set(tran_extamp_gpio, 1);
+			udelay(500);
+			tran_gpio_set(tran_extamp_gpio, 0);
+		}
+		if (tran_dual_speaker_gpio >= 0) {
+			tran_gpio_set(tran_dual_speaker_gpio, 0);
+			udelay(20);
+			tran_gpio_set(tran_dual_speaker_gpio, 1);
+			udelay(500);
+			tran_gpio_set(tran_dual_speaker_gpio, 0);
+		}
+		spin_unlock_irqrestore(&tran_extamp_lock, flags);
+	}
+}
 #ifdef OPLUS_BUG_COMPATIBILITY
 #include "../../codecs/audio/sia81xx/sia81xx_aux_dev_if.h"
 #endif  /*OPLUS_BUG_COMPATIBILITY*/
@@ -197,6 +384,9 @@ static int mt6768_mt6358_spk_amp_event(struct snd_soc_dapm_widget *w,
 	switch (event) {
 	case SND_SOC_DAPM_POST_PMU:
 		/* spk amp on control */
+		dev_info(card->dev, "tran_ext_amp_switch+++ ON\n");
+		tran_ext_amp_sel(1, mtk_get_speech_status() & 1);
+		msleep(40);
 #ifdef OPLUS_FEATURE_SPEAKER_MUTE
 		if(speaker_mute_control){
 			dev_err(card->dev, "%s(), speaker force mute\n", __func__);
@@ -212,6 +402,8 @@ static int mt6768_mt6358_spk_amp_event(struct snd_soc_dapm_widget *w,
 		break;
 	case SND_SOC_DAPM_PRE_PMD:
 		/* spk amp off control */
+		dev_info(card->dev, "tran_ext_amp_switch+++ OFF\n");
+		tran_ext_amp_disable();
 #ifdef OPLUS_FEATURE_SPEAKER_MUTE
 		kspk_enable_spk_pa_state = 0;
 #endif /* OPLUS_FEATURE_SPEAKER_MUTE */
@@ -239,8 +431,77 @@ static const struct snd_soc_dapm_route mt6768_mt6358_routes[] = {
 	{EXT_SPK_AMP_W_NAME, NULL, "Headphone R Ext Spk Amp"},
 };
 
+static const char *const tran_spk_switch_function[] = { "Off", "On" };
+
+static const struct soc_enum tran_spk_switch_enum[] = {
+	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(tran_spk_switch_function),
+			    tran_spk_switch_function),
+};
+
+static int tran_2n1_speaker_get(struct snd_kcontrol *kcontrol,
+				struct snd_ctl_elem_value *ucontrol)
+{
+	pr_info("Tran_2N1_Speaker_Get \n");
+	ucontrol->value.integer.value[0] = 0;
+	return 0;
+}
+
+static int tran_2n1_speaker_set(struct snd_kcontrol *kcontrol,
+				struct snd_ctl_elem_value *ucontrol)
+{
+	if (ucontrol->value.integer.value[0]) {
+		pr_info("Tran_2N1_Speaker_Change+++ ON\n");
+		tran_auddrv_gpio_single_speaker_sel(1, tran_loopback ? 0 : 2);
+		msleep(40);
+	} else {
+		pr_info("Tran_2N1_Speaker_Change+++ OFF\n");
+		tran_gpio_set(tran_extamp_gpio, 0);
+		udelay(500);
+	}
+	return 0;
+}
+
+static int tran_loopback_get(struct snd_kcontrol *kcontrol,
+			     struct snd_ctl_elem_value *ucontrol)
+{
+	pr_info("Tran_LoopBack_Get\n");
+	ucontrol->value.integer.value[0] = tran_loopback ? 1 : 0;
+	return 0;
+}
+
+static int tran_loopback_set(struct snd_kcontrol *kcontrol,
+			     struct snd_ctl_elem_value *ucontrol)
+{
+	tran_loopback = ucontrol->value.integer.value[0] != 0;
+	pr_info("Tran_LoopBack_Set: %s(), loopback %s!\n", __func__,
+		tran_loopback ? "true" : "false");
+	return 0;
+}
+
+static int tran_amp_pa_type_get(struct snd_kcontrol *kcontrol,
+				struct snd_ctl_elem_value *ucontrol)
+{
+	pr_info("Tran_Amp_PA_Type_Get: %s() amp pa type = %d\n", __func__,
+		tran_amp_pa_type);
+	ucontrol->value.integer.value[0] = tran_amp_pa_type;
+	return 0;
+}
+
+static int tran_amp_pa_type_set(struct snd_kcontrol *kcontrol,
+				struct snd_ctl_elem_value *ucontrol)
+{
+	pr_info("Tran_Amp_PA_Type_Set\n");
+	return 0;
+}
+
 static const struct snd_kcontrol_new mt6768_mt6358_controls[] = {
 	SOC_DAPM_PIN_SWITCH(EXT_SPK_AMP_W_NAME),
+	SOC_ENUM_EXT("Tran_2N1_Speaker_Switch", tran_spk_switch_enum[0],
+		     tran_2n1_speaker_get, tran_2n1_speaker_set),
+	SOC_ENUM_EXT("Tran_LoopBack_Switch", tran_spk_switch_enum[0],
+		     tran_loopback_get, tran_loopback_set),
+	SOC_ENUM_EXT("Tran_Amp_PA_Type", tran_spk_switch_enum[0],
+		     tran_amp_pa_type_get, tran_amp_pa_type_set),
 	SOC_ENUM_EXT("MTK_SPK_TYPE_GET", mt6768_spk_type_enum[0],
 		     mt6768_spk_type_get, NULL),
 	SOC_ENUM_EXT("MTK_SPK_I2S_OUT_TYPE_GET", mt6768_spk_type_enum[1],
@@ -1003,6 +1264,7 @@ static int mt6768_mt6358_dev_probe(struct platform_device *pdev)
 	}
 
 	card->dev = &pdev->dev;
+	tran_parse_dts_node(&pdev->dev);
 #ifdef OPLUS_BUG_COMPATIBILITY
 	ret = soc_aux_init_only_sia81xx(pdev, card);
         dev_err(&pdev->dev, "%s soc_aux_init_only_sia8108 %d\n",
