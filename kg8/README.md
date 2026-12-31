@@ -168,6 +168,9 @@ Drivers live in `drivers/misc/mediatek/lcm/nt36672c_fhdp_dsi_vdo_{hx_sharp,tm_tm
    `TRAN_*` configs/drivers still to port.
 8. **Vendor modules** — Wi-Fi/BT via in-tree drivers, stock vendor `.ko`
    blacklisted via cmdline.
+9. **Audio** — [x] speaker playback (external speaker PA / AW amp on the
+   `tran_audio,audio` DT node, build 38) and Bluetooth A2DP; [ ] mic /
+   headset / earpiece paths still unverified.
 
 ## Other Transsion (Tecno / Infinix / itel) sources checked
 

@@ -108,6 +108,8 @@ otherwise.
 - [x] Cameras: rear + front (image capture; mirror and colour fixed)
 - [x] Fingerprint (Silead HAL + in-kernel `tran_fp`), responsive after build 31
 - [x] Flashlight: rear LED from Quick Settings torch **and** camera flash
+- [x] Audio: speaker playback (build 38, external speaker PA / AW amp driven
+      from `tran_audio,audio`), Bluetooth A2DP audio
 - [ ] Battery percentage / cycle count — not fully fixed; still inaccurate on
       device. Needs more testing, logs and work; deferred for now (see below).
 - [x] Basic charging through the MTK PMIC path (USB), battery temperature
@@ -167,28 +169,43 @@ contains two changes:
   and is deferred for now. The HL7138 divider-charger driver is also still
   missing.
 
-### Build 38: external speaker amp GPIO control (audio)
+### Build 38: external speaker amp GPIO control (audio) — verified on device
 
 Build 38 (commit `9e62fe72b`; CI run `53005724407`, artifact `kg8-kernel-38`,
 sha256 `6b8f6c08a9dbbcbb252cbcfce1461f0ce5e002742b43eee743c9d74f45d2aafa`)
-fixes the silent speaker: video played but no sound came from the speaker
+fixed the silent speaker: video played but no sound came from the speaker
 because the tree carried the Oplus variant of `mt6768-mt6358.c`, which never
 drove the external speaker PA GPIO.
 
 Ported from the stock vmlinux:
-- parse the `tran_audio,audio` DT node in probe (`extamp_gpio` = GPIO 151,
-  `amp_type_gpio` = GPIO 80, AW/FS PA detection, extamp mode counts, probe
+- parse the `tran_audio,audio` DT node in probe (`extamp_gpio` = GPIO 476,
+  `amp_type_gpio` = GPIO 405, AW/FS PA detection, extamp mode counts, probe
   pulse for FS PA);
 - pulse `extamp_gpio` on `SND_SOC_DAPM_POST_PMU` and drive it low on
   `SND_SOC_DAPM_PRE_PMD`;
 - expose `Tran_2N1_Speaker_Switch`, `Tran_LoopBack_Switch` and
   `Tran_Amp_PA_Type` mixer controls.
 
+Device log after flashing build 38:
+
+```
+mt6768-mt6358 sound: tran_parse_dts_node() pa_type_gpio = 405, value = 1
+mt6768-mt6358 sound: tran_parse_dts_node() use aw pa
+mt6768-mt6358 sound: tran_parse_dts_node gpio = 476 dualspeaker_gpio -2 speech_mode = 2, normal_mode = 2
+mt6768-mt6358 sound: mt6768_mt6358_spk_amp_event(), event 2
+mt6768-mt6358 sound: tran_ext_amp_switch+++ ON
+mt6768-mt6358 sound: tran_ext_amp_switch+++ OFF
+```
+
+Speaker playback works (video with sound), and Bluetooth earbuds connect and
+play audio (A2DP) fine.
+
 ### Deferred work (battery percentage + fast charging)
 
 Battery percentage and fast charging are **not fixed** and are being skipped
 for now. Both need more testing, more logs and more work; we will come back to
-them later. Current focus is on other issues (audio is next).
+them later. Speaker + Bluetooth audio are fixed (build 38); focus moves to the remaining
+items below.
 
 ### Known gaps / next steps
 
@@ -197,9 +214,9 @@ them later. Current focus is on other issues (audio is next).
 - [ ] AC / fast charging: still not working after RT9471/BC1.2 bring-up; needs
       more work and logs, deferred for now (HL7138 divider charger also missing).
 - [ ] Transsion extras: `TRAN_*` drivers, `F2FS_TRAN_GC`, `tran_gc`
-- [ ] Audio: speaker amp GPIO control landed in build 38 (pending device
-      test); mic/headset/other audio paths still unverified. Sensors, GPS/FM:
-      not ported yet
+- [ ] Audio: speaker playback and Bluetooth A2DP verified (build 38); mic /
+      headset / earpiece paths still unverified.
+- [ ] Sensors, GPS/FM: not ported yet
 - [ ] Vendor `.ko` modules: align vermagic/CRCs or build in-tree equivalents
 - [ ] Recovery `adb shell` SELinux context (userspace sepolicy, not kernel)
 
@@ -215,7 +232,7 @@ them later. Current focus is on other issues (audio is next).
 | 35 | `8afa5eb06` | no | Built (CI run `52972191675`, artifact `kg8-kernel-35`, sha256 `5f9a7ff78447f7d852f771beb6654ce58c65197479b6373e0a50bd5eea749d44`): battery SOC with instantaneous current in mA, measured 150 mOhm ESR, filtered OCV, 1 % deadband, avg current /10, expanded `kg8_soc` log. Expected ~89 % at 4.306 V rested OCV. |
 | 36 | `f90947b05` | yes | Fuelgauge daemon ABI translation added (no daemon version/size errors, `CYCLE_COUNT=933`), but **battery percentage still inaccurate on device** — needs more testing/logs, deferred. Brightness, flashlight, camera, fingerprint still fine. Charging stuck at USB SDP 500 mA. |
 | 37 | `cbd39f304` | yes | Revert MTK BPF array-map bounds check (GSI networking); RT9471 charger + BC1.2 charger-type detection built. **Fast charging still does not work on device** — deferred, needs more testing/logs; HL7138 divider charger still missing. Battery percentage still inaccurate. |
-| 38 | `9e62fe72b` | pending | External speaker amp GPIO control ported from stock (`tran_audio,audio` node, AW/FS PA, extamp pulse on POST_PMU/PRE_PMD) — fixes silent speaker playback. Battery percentage and fast charging still deferred. |
+| 38 | `9e62fe72b` | yes | **Speaker audio fixed** (AW PA on `tran_audio,audio` node: `pa_type_gpio = 405` value 1, `extamp_gpio = 476`, `tran_ext_amp_switch+++ ON/OFF` on playback); video plays with sound, Bluetooth earbuds connect and A2DP audio works. Battery percentage and fast charging still deferred. |
 
 ## Credits / license
 
