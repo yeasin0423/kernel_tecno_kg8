@@ -51,6 +51,7 @@ static struct fp_dev_init_t silead_init_info = {
 	.dev = "/dev/spidev0.0",
 	.nl_id = TRAN_NETLINK_ROUTE,
 	.dev_id = 0,
+	.reserve = SIFP_PKG_SIZE << 12,
 };
 
 static u8 silead_dbg_level = 3;
@@ -116,18 +117,22 @@ static long silead_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	if (_IOC_TYPE(cmd) != SIFP_IOC_MAGIC)
 		return -ENOTTY;
 
-	switch (cmd) {
-	case SIFP_IOC_INIT: {
-		size_t n = min_t(size_t, _IOC_SIZE(cmd), sizeof(silead_init_info));
-
-		if (arg && n && copy_to_user((void __user *)arg,
-					     &silead_init_info, n))
+	switch (_IOC_NR(cmd)) {
+	case 16: /* SIFP_IOC_INIT */ {
+		if (arg && copy_to_user((void __user *)arg,
+					&silead_init_info,
+					sizeof(silead_init_info)))
 			ret = -EFAULT;
+		else
+			TRAN_FP_INFO("silead init: dev=%s speed=%u nl=%u",
+				     silead_init_info.dev,
+				     silead_init_info.speed,
+				     silead_init_info.nl_id);
 		break;
 	}
-	case SIFP_IOC_DEINIT:
+	case 17: /* SIFP_IOC_DEINIT */
 		break;
-	case SIFP_IOC_RESET: {
+	case 10: /* SIFP_IOC_RESET */ {
 		u8 delay = 2;
 
 		if (arg && copy_from_user(&delay, (void __user *)arg, 1)) {
@@ -142,20 +147,21 @@ static long silead_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			dev->reset(dev, dev->inter_delay, dev->post_delay);
 		break;
 	}
-	case SIFP_IOC_ENABLE_IRQ:
+	case 11: /* SIFP_IOC_ENABLE_IRQ */
 		if (dev->enable_irq) {
 			reinit_completion(&dev->silfp_completion);
 			dev->enable_irq(dev);
+			TRAN_FP_INFO("silead enable irq done");
 		}
 		break;
-	case SIFP_IOC_DISABLE_IRQ:
+	case 12: /* SIFP_IOC_DISABLE_IRQ */
 		if (dev->disable_irq)
 			dev->disable_irq(dev);
 		break;
-	case SIFP_IOC_CLR_IRQ:
+	case 14: /* SIFP_IOC_CLR_IRQ */
 		reinit_completion(&dev->silfp_completion);
 		break;
-	case SIFP_IOC_WAIT_IRQ: {
+	case 13: /* SIFP_IOC_WAIT_IRQ */ {
 		long left;
 
 		left = wait_for_completion_interruptible_timeout(
@@ -170,14 +176,14 @@ static long silead_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			ret = -EFAULT;
 		break;
 	}
-	case SIFP_IOC_IRQ_STATUS:
+	case 18: /* SIFP_IOC_IRQ_STATUS */
 		val = 0;
 		if (gpio_is_valid(dev->irq_gpio))
 			val = gpio_get_value(dev->irq_gpio) ? 1 : 0;
 		if (put_user(val, (u8 __user *)arg))
 			ret = -EFAULT;
 		break;
-	case SIFP_IOC_KEY_EVENT: {
+	case 15: /* SIFP_IOC_KEY_EVENT */ {
 		struct fp_dev_key_t key;
 
 		if (!arg || copy_from_user(&key, (void __user *)arg,
@@ -188,7 +194,7 @@ static long silead_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		silead_report_key(dev, &key);
 		break;
 	}
-	case SIFP_IOC_SCR_STATUS:
+	case 20: /* SIFP_IOC_SCR_STATUS */
 		if (arg) {
 			val = dev->fb_status ? 0 : 1;
 			if (put_user(val, (u8 __user *)arg))
@@ -198,15 +204,14 @@ static long silead_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 					  SIFP_IOC_SCR_OFF : SIFP_IOC_SCR_ON);
 		}
 		break;
-	case SIFP_IOC_GET_VER: {
+	case 21: /* SIFP_IOC_GET_VER */ {
 		char ver[10] = SIFP_VER_STR;
-		size_t n = min_t(size_t, _IOC_SIZE(cmd), sizeof(ver));
 
-		if (arg && n && copy_to_user((void __user *)arg, ver, n))
+		if (arg && copy_to_user((void __user *)arg, ver, sizeof(ver)))
 			ret = -EFAULT;
 		break;
 	}
-	case SIFP_IOC_SET_KMAP: {
+	case 22: /* SIFP_IOC_SET_KMAP */ {
 		struct fp_dev_kmap_t kmap;
 
 		if (!arg || copy_from_user(&kmap, (void __user *)arg,
@@ -217,20 +222,20 @@ static long silead_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		memcpy(dev->silead_kmap, kmap.k, sizeof(kmap.k));
 		break;
 	}
-	case SIFP_IOC_ACQ_SPI:
+	case 23: /* SIFP_IOC_ACQ_SPI */
 		if (dev->spi_clk_on)
 			dev->spi_clk_on(dev);
 		break;
-	case SIFP_IOC_RLS_SPI:
+	case 24: /* SIFP_IOC_RLS_SPI */
 		if (dev->spi_clk_off)
 			dev->spi_clk_off(dev);
 		break;
-	case SIFP_IOC_PKG_SIZE:
+	case 25: /* SIFP_IOC_PKG_SIZE */
 		val = SIFP_PKG_SIZE;
 		if (put_user(val, (u8 __user *)arg))
 			ret = -EFAULT;
 		break;
-	case SIFP_IOC_DBG_LEVEL: {
+	case 26: /* SIFP_IOC_DBG_LEVEL */ {
 		u8 level = 0;
 
 		if (!arg)
@@ -245,7 +250,7 @@ static long silead_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		silead_dbg_level = level;
 		break;
 	}
-	case SIFP_IOC_WAKELOCK:
+	case 27: /* SIFP_IOC_WAKELOCK */
 		if (arg) {
 			if (copy_from_user(&val, (void __user *)arg, 1)) {
 				ret = -EFAULT;
@@ -262,7 +267,7 @@ static long silead_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			}
 		}
 		break;
-	case SIFP_IOC_PWDN:
+	case 28: /* SIFP_IOC_PWDN */
 		val = SIFP_PWDN_NONE;
 		if (arg && copy_from_user(&val, (void __user *)arg, 1)) {
 			ret = -EFAULT;
@@ -282,10 +287,12 @@ static long silead_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			mdelay(10);
 		}
 		break;
-	case SIFP_IOC_PROC_NODE: {
+	case 29: /* SIFP_IOC_PROC_NODE */ {
 		char vnd[SIFP_PROC_VND_LEN];
 		size_t n = min_t(size_t, _IOC_SIZE(cmd), SIFP_PROC_VND_LEN - 1);
 
+		if (!n)
+			n = SIFP_PROC_VND_LEN - 1;
 		if (arg) {
 			memset(vnd, 0, sizeof(vnd));
 			if (copy_from_user(vnd, (void __user *)arg, n)) {
@@ -299,17 +306,20 @@ static long silead_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		if (silead_proc_create_node(dev)) {
 			TRAN_FP_ERROR("silfp_proc_create_node failed");
 			ret = -ENOMEM;
+		} else {
+			TRAN_FP_INFO("silead proc node created, vendor=%s",
+				     dev->vendor_name);
 		}
 		break;
 	}
-	case SIFP_IOC_SET_FEATURE:
+	case 30: /* SIFP_IOC_SET_FEATURE */
 		if (arg && copy_from_user(&val, (void __user *)arg, 1)) {
 			ret = -EFAULT;
 			break;
 		}
 		dev->silead_feature = val;
 		break;
-	case SIFP_IOC_GET_TP_TOUCH_INFO: {
+	case 31: /* SIFP_IOC_GET_TP_TOUCH_INFO */ {
 		struct fp_dev_touch_info info;
 		size_t n = min_t(size_t, _IOC_SIZE(cmd), sizeof(info));
 
@@ -318,7 +328,7 @@ static long silead_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			ret = -EFAULT;
 		break;
 	}
-	case SIFP_IOC_DEBUG: {
+	case 19: /* SIFP_IOC_DEBUG */ {
 		struct fp_dev_debug_t dbg;
 
 		memset(&dbg, 0, sizeof(dbg));
