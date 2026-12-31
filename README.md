@@ -108,19 +108,25 @@ otherwise.
 - [x] Cameras: rear + front (image capture; mirror and colour fixed)
 - [x] Fingerprint (Silead HAL + in-kernel `tran_fp`), responsive after build 31
 - [x] Flashlight: rear LED from Quick Settings torch **and** camera flash
-- [x] Battery percentage and cycle count from the stock `fuelgauged` daemon (build 36)
+- [ ] Battery percentage / cycle count — not fully fixed; still inaccurate on
+      device. Needs more testing, logs and work; deferred for now (see below).
 - [x] Basic charging through the MTK PMIC path (USB), battery temperature
-- [ ] AC / fast charging (RT9471 built in build 37; HL7138 divider charger still missing)
+- [ ] AC / fast charging — RT9471 driver + BC1.2 detection are built, but fast
+      charging still does not work on device. Deferred for now (see below).
 
-### Build 36 verified on device
+### Build 36: fuelgauge daemon ABI translation (battery percentage not fully fixed)
 
-Build 36 (commit `f90947b05`) fixed the stock `fuelgauged` daemon ABI. Run 36
-logs confirm:
+Build 36 (commit `f90947b05`) added a translation layer for the stock
+`fuelgauged` daemon ABI. Run 36 logs showed:
 
 - no `FG Version not match` / `size is different` lines in dmesg;
-- `POWER_SUPPLY_CAPACITY` matches Android (`level 80`, `ui_soc 8013`) and
-  `POWER_SUPPLY_CYCLE_COUNT=933` (stock shows 700+);
-- brightness, rear/front flashlight, fingerprint and camera still work.
+- `POWER_SUPPLY_CAPACITY` came from the daemon (`level 80`, `ui_soc 8013`) and
+  `POWER_SUPPLY_CYCLE_COUNT=933`;
+- brightness, rear/front flashlight, fingerprint and camera still worked.
+
+However, **battery percentage is still not fully fixed**: on-device use shows
+the reported percentage is still inaccurate. This needs more testing, logs and
+work, and is deferred for now (see "Deferred work" below).
 
 - [x] **Stock daemon ABI (build 36)**: kernel now translates at the daemon
       boundary:
@@ -138,11 +144,11 @@ logs confirm:
       - the kernel OCV fallback turns itself off once the daemon sends
         `SET_KERNEL_UISOC` (and resumes only if the daemon is silent > 60 s).
 
-### Build 37: networking + fast charging (pending device verification)
+### Build 37: networking fix + charger bring-up (fast charging still not working)
 
 Build 37 (commits `1ee6ea51f`, `cbd39f304`; CI run `52987331643`, artifact
 `kg8-kernel-37`, sha256 `bac538f683470eed1141f57e5c6216c0a71bc5fbe814039642e653fac95ef164`)
-contains two fixes:
+contains two changes:
 
 - **GSI networking**: reverted MediaTek's `bpf: fix ubsan error` patch
   (ALPS05247589 / gist `8af7735c6c38`). Its
@@ -150,22 +156,29 @@ contains two fixes:
   `array_map_update_elem()` always fails for `index > 0` because `array->value`
   is a flexible array member, so `netd` BPF maps were never populated and the
   device had no connectivity on GSI.
-- **Charger / fast charge**: enabled `CONFIG_CHARGER_RT9471=y` and built
+- **Charger bring-up**: enabled `CONFIG_CHARGER_RT9471=y` and built
   `rt9471.o` (the stock symbol `CONFIG_CHARGER_RT9470D` does not exist in this
   tree's Kconfig and `rt9471.o` was missing from the charger Makefile). Added
   the `get_ext_chgtyp` charger op and `mtk_ext_chgdet()` in `rt9471.c`
   (DPDMDET BC1.2 toggle + STATUS port poll, matching the stock vmlinux), and
   made MT6358 `hw_charging_get_charger_type()` query `primary_chg`. This
-  restores `primary_chg`, lets `pca_mtk_chg` register PE+/PE+2.0, and detects
-  AC/DCP chargers correctly.
+  restores `primary_chg` and BC1.2 detection, but **fast charging still does
+  not work on device** after build 37 — it needs more testing, logs and work
+  and is deferred for now. The HL7138 divider-charger driver is also still
+  missing.
 
-Still open for full 33 W charging: the HL7138 divider-charger driver is not
-built yet.
+### Deferred work (battery percentage + fast charging)
+
+Battery percentage and fast charging are **not fixed** and are being skipped
+for now. Both need more testing, more logs and more work; we will come back to
+them later. Current focus is on other issues (audio is next).
 
 ### Known gaps / next steps
 
-- [ ] HL7138 divider-charger driver (33 W direct charging); RT9471 + BC1.2
-      charger-type detection landed in build 37.
+- [ ] Battery percentage / cycle count: still inaccurate on device; needs more
+      testing/logs, deferred for now.
+- [ ] AC / fast charging: still not working after RT9471/BC1.2 bring-up; needs
+      more work and logs, deferred for now (HL7138 divider charger also missing).
 - [ ] Transsion extras: `TRAN_*` drivers, `F2FS_TRAN_GC`, `tran_gc`
 - [ ] Audio, sensors, GPS/FM: unverified / not ported yet
 - [ ] Vendor `.ko` modules: align vermagic/CRCs or build in-tree equivalents
@@ -181,8 +194,8 @@ built yet.
 | 33 | `defbc5bca` | yes | **Brightness fixed** (1/25/50/75/100 % all distinct, no jumps); rear torch + camera flash + fingerprint fine. Battery % still dropped 100 -> 98 in 3 min while plugged in (fallback used instantaneous current + per-call OCV correction). Front flash still dead: camera HAL uses vendor ioctl nr 254, which the kernel rejected with `-ENOTTY`. |
 | 34 | `90d92a5f8` | yes | **Front flash fixed** (vendor ioctl nr 254 slide control works, 0 ioctl errors, no crashes). Battery SOC still rose 76 -> 83 in 2 min: the average-current helper returns 0.1 mA units and the IR drop was 10x too large. |
 | 35 | `8afa5eb06` | no | Built (CI run `52972191675`, artifact `kg8-kernel-35`, sha256 `5f9a7ff78447f7d852f771beb6654ce58c65197479b6373e0a50bd5eea749d44`): battery SOC with instantaneous current in mA, measured 150 mOhm ESR, filtered OCV, 1 % deadband, avg current /10, expanded `kg8_soc` log. Expected ~89 % at 4.306 V rested OCV. |
-| 36 | `f90947b05` | yes | **Battery percentage and cycle count fixed** (`CAPACITY` matches Android, `CYCLE_COUNT=933`, no daemon ABI errors). Brightness, flashlight, camera, fingerprint still fine. Charging stuck at USB SDP 500 mA: RT9471/HL7138 drivers not built and MT6358 charger-type detection stubbed (see next steps). |
-| 37 | `cbd39f304` | no | Built (CI run `52987331643`, artifact `kg8-kernel-37`, sha256 `bac538f683470eed1141f57e5c6216c0a71bc5fbe814039642e653fac95ef164`): revert MTK BPF array-map bounds check (GSI networking); enable RT9471 charger + BC1.2 charger-type detection (AC/PE+ fast charging). HL7138 divider charger still missing. |
+| 36 | `f90947b05` | yes | Fuelgauge daemon ABI translation added (no daemon version/size errors, `CYCLE_COUNT=933`), but **battery percentage still inaccurate on device** — needs more testing/logs, deferred. Brightness, flashlight, camera, fingerprint still fine. Charging stuck at USB SDP 500 mA. |
+| 37 | `cbd39f304` | yes | Revert MTK BPF array-map bounds check (GSI networking); RT9471 charger + BC1.2 charger-type detection built. **Fast charging still does not work on device** — deferred, needs more testing/logs; HL7138 divider charger still missing. Battery percentage still inaccurate. |
 
 ## Credits / license
 

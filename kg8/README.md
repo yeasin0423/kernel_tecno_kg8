@@ -158,7 +158,9 @@ Drivers live in `drivers/misc/mediatek/lcm/nt36672c_fhdp_dsi_vdo_{hx_sharp,tm_tm
    fix pending verification (see root `README.md`).
 3. **Touch** — [x] Novatek NT36675 no-flash (SPI, firmware download from
    `/vendor/firmware`), orientation fixed. Synaptics TCM not needed on this unit.
-4. **Charging** — [x] basic MTK PMIC charging; RT9470D and HL7138 still to port.
+4. **Charging** — [x] basic MTK PMIC charging; [ ] AC / fast charging still not
+   working on device (RT9471 + BC1.2 built, HL7138 still to port). Deferred for
+   now — needs more testing, logs and work.
 5. **Fingerprint** — [x] `tran_fp` (silead / sunwave) glue + SPI.
 6. **Cameras** — [x] rear + front working (mirror/colour fixed); front flash
    pending verification.
@@ -335,7 +337,7 @@ IRQs disabled before it gives up, which is longer than the bootloader's
 watchdog, so any missing SSPM ack still shows up as a silent reset rather than
 a timeout print.
 
-## Bootloop #5: GM3 gauge ABI mismatch -> `capacity = -1` -> SystemUI crash loop (fixed with OCV fallback)
+## Bootloop #5: GM3 gauge ABI mismatch -> `capacity = -1` -> SystemUI crash loop (mitigated; battery percentage not fully fixed)
 
 After #4 the kernel boots all the way through the boot animation, then SystemUI
 restarts in a loop and the bootloader eventually parks the phone in recovery
@@ -383,6 +385,11 @@ called from `battery_get_property(CAPACITY)` and `battery_update()`.
 Known limitation: capacity is a voltage estimate, so the percentage moves in
 coarse steps and charging termination/full detection sees that estimate until
 the gauge ABI is matched.
+
+Update after build 36/37: a daemon ABI translation layer was added and the
+daemon handshake works, but **battery percentage is still inaccurate on
+device**. Battery percentage and fast charging are deferred for now — both need
+more testing, more logs and more work before they can be marked fixed.
 
 Recovery adb is also unlocked now: `repack_boot.py` patches the ramdisk
 `default.prop` (`ro.adb.secure=0`, `ro.debuggable=1`), so the recovery prompt
