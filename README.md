@@ -161,7 +161,7 @@ and fingerprint still fine.
 | 31 | `7815f96c0` | yes | Rear flashlight works (torch + camera); fingerprint fine; 1 % brightness fixed. 50–100 % still identical; battery % still wrong; front-camera flash dead; thermal HAL works in enforcing. |
 | 32 | `43d328c9d` | yes | 50–100 % brightness now differ (12-bit input accepted), but brightness ramps/jumps because the rest of the pipeline stayed 10-bit; front-camera flash still dead; battery % still drops too fast (daemon overrides kernel fallback). |
 | 33 | `defbc5bca` | yes | **Brightness fixed** (1/25/50/75/100 % all distinct, no jumps); rear torch + camera flash + fingerprint fine. Battery % still dropped 100 -> 98 in 3 min while plugged in (fallback used instantaneous current + per-call OCV correction). Front flash still dead: camera HAL uses vendor ioctl nr 254, which the kernel rejected with `-ENOTTY`. |
-| 34 | (pending) | no | Fixes the two remaining issues: battery SOC from hardware average current + slow OCV re-anchor + UI smoothing; front flash via vendor ioctl nr 254 (slide percent -> torch level + enable, stock behaviour). |
+| 34 | `90d92a5f8` | no | Built (CI run `52967398384`, artifact `kg8-kernel-34`, sha256 `b7286d8bcda1086dbf292142529256a1b886123c1e31537979bfec7cf520fb52`): fixes the two remaining issues — battery SOC from hardware average current + slow OCV re-anchor + UI smoothing; front flash via vendor ioctl nr 254 (slide percent -> torch level + enable, stock behaviour). |
 
 ## Credits / license
 
