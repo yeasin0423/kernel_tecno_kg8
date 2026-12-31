@@ -152,7 +152,7 @@ otherwise.
 |---|---|---|---|
 | 30 | `751158066` | yes | Display, touch, keys, Wi-Fi, cameras, fingerprint (slow), charging. Flashlight lit the front LED only; brightness 1 % too bright and 50–100 % flat; battery jumped; thermal SELinux denials. |
 | 31 | `7815f96c0` | yes | Rear flashlight works (torch + camera); fingerprint fine; 1 % brightness fixed. 50–100 % still identical; battery % still wrong; front-camera flash dead; thermal HAL works in enforcing. |
-| 32 | pending | no | 12-bit brightness input fix, 5000 mAh + KG8 OCV curve, stock flashlight table (front flash), PWM remap `[128, 735]`. |
+| 32 | `43d328c9d` | no | Built (CI run `52955370091`, artifact `kg8-kernel-32`, sha256 `6433e659bf8e771acce3762c52dcefa7958b9e06a500fa76385a0472c0c4723e`): 12-bit brightness input fix, 5000 mAh + KG8 OCV curve, stock flashlight table (front flash), PWM remap `[128, 735]`. |
 
 ## Credits / license
 
