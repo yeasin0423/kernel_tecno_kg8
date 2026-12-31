@@ -13,16 +13,12 @@ config MTK_FINGERPRINT_SUPPORT
 	  use mediatek fingerprint driver,fingerprint
 	  driver will support fingerprint function
 
+if MTK_FINGERPRINT_SUPPORT
+source "drivers/input/fingerprint/transsion/Kconfig"
+
 config MTK_FINGERPRINT_SELECT
 	string "sensor type"
 	default "NA"
-
-config TRAN_FP
-	bool "Transsion Fingerprint (tran_fp)"
-	depends on SPI
-	help
-	  Transsion generic fingerprint wrapper driver.  It exposes the
-	  sensor through /dev/fpsensor and handles reset, IRQ, SPI clock
-	  and pinctrl states described by the "tran_fp" device-tree node.
+endif
 
 endmenu

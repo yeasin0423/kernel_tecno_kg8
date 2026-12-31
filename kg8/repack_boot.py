@@ -113,11 +113,8 @@ def build(stock, kernel, out_path, pad_to_stock=True, ramdisk=None):
     header = bytearray(stock["header"])
     struct.pack_into("<I", header, 8, len(kernel))
     struct.pack_into("<I", header, 16, len(ramdisk))
-    # KG8 bring-up: trace every initcall so a silent hang is identifiable
     cmdline = stock["cmdline"]
     extra = b""
-    if b"initcall_debug" not in cmdline:
-        extra += b" initcall_debug"
     # The stock vendor partition ships prebuilt MTK connectivity modules
     # (wlan_drv_gen4m, wmt_chrdev_wifi, wmt_drv, bt_drv, fmradio_drv,
     # gps_drv) that were built against a kernel exporting OPPO-only

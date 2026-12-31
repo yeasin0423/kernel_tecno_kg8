@@ -195,6 +195,17 @@ enum gce_event_id {
 #define VCU_GCE_SET_CMD_FLUSH _IOW('v', 8, struct gce_cmdq_obj)
 #define VCU_GCE_WAIT_CALLBACK _IOW('v', 9, struct gce_obj)
 #define VCU_GET_OBJECT		_IOWR('v', 10, struct share_obj)
+/*
+ * Legacy 80-byte layout of struct share_obj (SHARE_BUF_SIZE 72) still used by
+ * some vendor 32-bit clients.  The kernel accepts it in addition to the
+ * current 88-byte layout.
+ */
+struct share_obj_80 {
+	s32 id;
+	u32 len;
+	unsigned char share_buf[72];
+};
+#define VCU_GET_OBJECT_80	_IOWR('v', 10, struct share_obj_80)
 #define VCU_GET_LOG_OBJECT	_IOW('v', 11, struct log_test_nofuse)
 #define VCU_SET_LOG_OBJECT	_IOW('v', 12, struct log_test)
 #define VCU_SET_MMAP_TYPE	_IOW('v', 13, struct map_obj)

@@ -16,6 +16,7 @@ obj-$(CONFIG_MTK_FLASHLIGHT_RT5081)      += flashlights-rt5081.o
 obj-$(CONFIG_MTK_FLASHLIGHT_MT6336)      += flashlights-mt6336.o
 obj-$(CONFIG_MTK_FLASHLIGHT_MT6370)      += flashlights-mt6370.o
 obj-$(CONFIG_MTK_FLASHLIGHT_MT6360)      += flashlights-mt6360.o
+obj-$(CONFIG_MTK_FLASHLIGHT_OCP81375)    += flashlights-ocp81375.o
 #JinTong.You@Cam.Drv add flash bring up for Moss 20210909
 obj-$(CONFIG_MTK_FLASHLIGHT_EVEN)        += flashlights-even.o
 obj-$(CONFIG_MTK_FLASHLIGHT_MOSS)        += flashlights-moss.o
