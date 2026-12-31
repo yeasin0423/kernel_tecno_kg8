@@ -93,17 +93,66 @@ ever re-lock, restore stock `boot.img`, `dtbo.img`, `vbmeta.img` first.
 
 ## Status
 
-First goal is a kernel that **compiles in CI and boots to adb**. Known gaps are
-tracked in [`kg8/README.md`](kg8/README.md):
+The port boots a fully usable userspace on the KG8 (Android 11 vendor /
+Android 16 GSI). Everything below was verified on the device unless marked
+otherwise.
 
-- [x] Stock config extracted, tree builds with clang r383902
-- [x] `boot.img` v2 repack tooling
-- [x] Boot test on device (boots to userspace; battery SOC is an OCV estimate, see `kg8/README.md` #5)
-- [ ] Touchscreen + volume keys working on device (see `kg8/README.md` #6)
-- [x] KG8 panel drivers (`nt36672c_fhdp_dsi_vdo_hx_sharp_kg8` / `tm_tm_kg8`), reconstructed from the stock kernel image
-- [ ] Novatek no-flash touch, RT9470D / HL7138 charger, Transsion fingerprint
-- [ ] Camera sensors (s5kgm1st, gc08a3, ov8856, gc02m1b, ov02b1b, gc6153)
-- [ ] Transsion extras (`TRAN_*`, `F2FS_TRAN_GC`, `tran_gc` mount flag)
+### Verified working
+
+- [x] Stock config extracted, tree builds with clang r383902 (GitHub Actions)
+- [x] `boot.img` v2 repack tooling (APatch-patched image flashes and boots)
+- [x] Display: both KG8 panels (`hx_sharp_kg8` / `tm_tm_kg8`), AAL/PQ
+- [x] Touch: Novatek NT36675 no-flash over SPI, firmware download, orientation
+- [x] Volume / power keys; reboot / recovery / bootloader / power-off
+- [x] Wi-Fi (in-tree gen4m driver; stock vendor `.ko` modules blacklisted)
+- [x] Cameras: rear + front (image capture; mirror and colour fixed)
+- [x] Fingerprint (Silead HAL + in-kernel `tran_fp`), responsive after build 31
+- [x] Flashlight: rear LED from Quick Settings torch **and** camera flash
+- [x] Basic charging through the MTK PMIC path (USB), battery temperature
+
+### Fixes pending device verification (build 32)
+
+- [ ] **Brightness curve**: build 31 made 1 % dim, but 50–100 % were identical.
+      Root cause: the Android 11 lights HAL writes 12-bit brightness (0–4095)
+      to `lcd-backlight`, while the old MTK LED driver registered
+      `max_brightness = 255` and clamped everything ≥ 6 % to 255, so the AAL
+      service always received 1023. Fixed by exposing 4095 steps and
+      normalising the input; PWM remap range updated to the observed AAL
+      output `[128, 735]`.
+- [ ] **Battery percentage**: build 31 still used the donor Realme 2946 mAh
+      `q_max` (the KG8 DT has no `g_Q_MAX`) and a donor OCV curve that read
+      100 % from 4.30 V. Fixed: `q_max` = 5000 mAh for the KG8 cell and a new
+      OCV→SOC table derived from the stock KG8 DT profile (25 °C). The vendor
+      `fuelgauged` daemon still rejects this tree's GM3 ABI
+      (`FG Version not match`), so the kernel fallback (OCV anchor + MT6358
+      coulomb counter integration) remains in use.
+- [ ] **Front-camera flash**: build 31 mapped the second LED to
+      `type 0 / ct 1`, but the stock table (and the camera HAL) use
+      `type 1 / ct 0` → channel 0. Table restored to the stock
+      `flashlight_id[]` entries.
+- [ ] **Thermal**: build 31's permissive cmdline never took effect
+      (`CONFIG_SECURITY_SELINUX_DEVELOP` is not set and the LK does not pass
+      `extra_cmdline`), yet the thermal HAL is up and reporting temperatures
+      under enforcing, so the permissive workaround is not needed.
+
+### Known gaps / next steps
+
+- [ ] Battery gauge ABI: match the KG8-era GM3 gauge ABI so `fuelgauged`
+      drives SOC instead of the kernel fallback (currently OCV + coulomb
+      counter).
+- [ ] Charger ICs: RT9470D + HL7138 (currently MT6358/PMIC charging only)
+- [ ] Transsion extras: `TRAN_*` drivers, `F2FS_TRAN_GC`, `tran_gc`
+- [ ] Audio, sensors, GPS/FM: unverified / not ported yet
+- [ ] Vendor `.ko` modules: align vermagic/CRCs or build in-tree equivalents
+- [ ] Recovery `adb shell` SELinux context (userspace sepolicy, not kernel)
+
+### Build checkpoints
+
+| Build | Commit | Device-tested | Result |
+|---|---|---|---|
+| 30 | `751158066` | yes | Display, touch, keys, Wi-Fi, cameras, fingerprint (slow), charging. Flashlight lit the front LED only; brightness 1 % too bright and 50–100 % flat; battery jumped; thermal SELinux denials. |
+| 31 | `7815f96c0` | yes | Rear flashlight works (torch + camera); fingerprint fine; 1 % brightness fixed. 50–100 % still identical; battery % still wrong; front-camera flash dead; thermal HAL works in enforcing. |
+| 32 | pending | no | 12-bit brightness input fix, 5000 mAh + KG8 OCV curve, stock flashlight table (front flash), PWM remap `[128, 735]`. |
 
 ## Credits / license
 

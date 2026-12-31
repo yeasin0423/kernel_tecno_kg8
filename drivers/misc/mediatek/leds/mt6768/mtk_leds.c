@@ -877,6 +877,24 @@ void mt_mt65xx_led_set(struct led_classdev *led_cdev, enum led_brightness level)
 	/* unsigned long flags; */
 	/* spin_lock_irqsave(&leds_lock, flags); */
 
+	/*
+	 * KG8: the Android lights HAL writes 12-bit brightness (0..4095) to
+	 * the lcd-backlight node, while the rest of this driver maps a 0..255
+	 * value onto the 10-bit PWM / AAL notification.  Normalise the input
+	 * first, otherwise every value >= 64 saturates the AAL notification
+	 * at 1023 and the brightness slider has no effect above ~6 %.
+	 */
+	if (strcmp(led_data->cust.name, "lcd-backlight") == 0 &&
+	    led_cdev->max_brightness > 255) {
+		int max_in = led_cdev->max_brightness;
+
+		if (level > max_in)
+			level = max_in;
+		if (level < 0)
+			level = 0;
+		level = (level * 255 + max_in / 2) / max_in;
+	}
+
 	/* do something only when level is changed */
 	if (led_data->level == level) {
 		LEDS_DEBUG("no level change,do nothing\n");

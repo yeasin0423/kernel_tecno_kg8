@@ -499,6 +499,16 @@ static int mt65xx_leds_probe(struct platform_device *pdev)
 
 		g_leds_data[i]->cdev.brightness_set = mt65xx_led_set;
 		g_leds_data[i]->cdev.blink_set = mt65xx_blink_set;
+		/*
+		 * KG8: the stock Android 11 lights HAL drives the LCD
+		 * backlight as a 12-bit value (0..4095) because the stock
+		 * kernel has the 4095-step multibits backlight enabled.  The
+		 * default 8-bit max_brightness (255) clamped every brightness
+		 * >= 6 % to 255, so the AAL service always saw 1023 and the
+		 * top half of the slider produced identical brightness.
+		 */
+		if (strcmp(cust_led_list[i].name, "lcd-backlight") == 0)
+			g_leds_data[i]->cdev.max_brightness = 4095;
 
 		INIT_WORK(&g_leds_data[i]->work, mt_mt65xx_led_work);
 

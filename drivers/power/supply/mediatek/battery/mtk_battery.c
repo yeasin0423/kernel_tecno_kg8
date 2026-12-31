@@ -520,15 +520,22 @@ int check_cap_level(int uisoc)
  * in a loop.  Until the gauge ABI is matched, derive a rough SOC from the
  * battery voltage so userspace gets a sane capacity.
  */
+/*
+ * KG8 OCV -> SOC curve for the stock 5000 mAh cell, derived from the stock
+ * DT battery0_profile_t1 table (25 degC, 1 % steps) at 5 % intervals.
+ * (The old curve was for the donor Realme 2946 mAh cell and reported 100 %
+ * from 4.30 V, i.e. even when the KG8 cell was only ~90 % charged.)
+ */
 static const struct {
 	int mv;
 	int soc;
 } kg8_ocv_curve[] = {
-	{ 4300, 100 }, { 4250, 97 }, { 4200, 93 }, { 4150, 88 },
-	{ 4100, 82 }, { 4050, 75 }, { 4000, 66 }, { 3950, 57 },
-	{ 3900, 48 }, { 3850, 39 }, { 3800, 30 }, { 3750, 22 },
-	{ 3700, 15 }, { 3650, 9 }, { 3600, 5 }, { 3500, 2 },
-	{ 3400, 0 },
+	{ 4441, 100 }, { 4376, 95 }, { 4320, 90 }, { 4258, 85 },
+	{ 4197, 80 }, { 4136, 75 }, { 4080, 70 }, { 4029, 65 },
+	{ 3980, 60 }, { 3923, 55 }, { 3877, 50 }, { 3848, 45 },
+	{ 3826, 40 }, { 3807, 35 }, { 3791, 30 }, { 3770, 25 },
+	{ 3749, 20 }, { 3720, 15 }, { 3696, 10 }, { 3645, 5 },
+	{ 3300, 0 },
 };
 
 static int kg8_ocv_soc(int ocv)
@@ -572,6 +579,21 @@ static int kg8_fg_soc_x100;
 static int kg8_fg_last_pct;
 static unsigned long kg8_fg_last_jiffies;
 
+/*
+ * KG8: the stock battery is a 5000 mAh cell.  Its DT battery node carries the
+ * full 5000 mAh profile tables but no g_Q_MAX property (the stock GM3 driver
+ * derives q_max from the profile), so the donor default (2946 mAh) would
+ * otherwise be used for every capacity/charge calculation.
+ */
+static int kg8_qmax_mah(void)
+{
+	int qmax = fg_table_cust_data.fg_profile[gm.battery_id].q_max;
+
+	if (qmax < 4000)
+		qmax = 5000;
+	return qmax;
+}
+
 static void kg8_apply_fallback_soc(void)
 {
 	int vbat, cur, car, qmax, ocv, ocv_soc;
@@ -595,16 +617,14 @@ static void kg8_apply_fallback_soc(void)
 	vbat = battery_get_bat_voltage();		/* mV */
 	cur = battery_get_bat_current_mA();		/* mA, >0 charging */
 	ocv = vbat - (cur * 50) / 1000;			/* 50 mOhm IR comp */
-	if (ocv < 3000)
-		ocv = 3000;
-	if (ocv > 4400)
-		ocv = 4400;
+	if (ocv < 3300)
+		ocv = 3300;
+	if (ocv > 4450)
+		ocv = 4450;
 	ocv_soc = kg8_ocv_soc(ocv);
 
 	car = gauge_get_coulomb();			/* 0.1 mAh, + charging */
-	qmax = fg_table_cust_data.fg_profile[gm.battery_id].q_max;
-	if (qmax < 500)
-		qmax = 2946;				/* KG8 cell nominal */
+	qmax = kg8_qmax_mah();
 	delta = car - kg8_fg_anchor_car;
 
 	if (!kg8_fg_init || delta < -(qmax * 10) / 2 ||
@@ -704,14 +724,10 @@ static int battery_get_property(struct power_supply *psy,
 		val->intval = battery_get_bat_avg_current() * 100;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_FULL:
-		val->intval =
-			fg_table_cust_data.fg_profile[gm.battery_id].q_max
-			* 1000;
+		val->intval = kg8_qmax_mah() * 1000;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
-		val->intval = gm.ui_soc *
-			fg_table_cust_data.fg_profile[gm.battery_id].q_max
-			* 1000 / 100;
+		val->intval = gm.ui_soc * kg8_qmax_mah() * 1000 / 100;
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
 		val->intval = data->BAT_batt_vol * 1000;
@@ -729,8 +745,7 @@ static int battery_get_property(struct power_supply *psy,
 			(ret == POWER_SUPPLY_CAPACITY_LEVEL_UNKNOWN))
 			val->intval = 0;
 		else {
-			int q_max_now = fg_table_cust_data.fg_profile[
-						gm.battery_id].q_max;
+			int q_max_now = kg8_qmax_mah();
 			int remain_ui = 100 - data->BAT_CAPACITY;
 			int remain_mah = remain_ui * q_max_now / 10;
 			int time_to_full = 0;
@@ -756,9 +771,7 @@ static int battery_get_property(struct power_supply *psy,
 			int q_max_mah = 0;
 			int q_max_uah = 0;
 
-			q_max_mah =
-				fg_table_cust_data.fg_profile[
-				gm.battery_id].q_max;
+			q_max_mah = kg8_qmax_mah();
 
 			q_max_uah = q_max_mah * 1000;
 			if (q_max_uah <= 100000) {

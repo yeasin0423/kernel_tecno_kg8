@@ -152,28 +152,20 @@ Drivers live in `drivers/misc/mediatek/lcm/nt36672c_fhdp_dsi_vdo_{hx_sharp,tm_tm
 
 ## Roadmap
 
-1. **Boot test** — flash `out/boot-kg8.img`, capture `dmesg` via adb/UART.
+1. **Boot test** — [x] boots to Android/GSI, adb + APatch root.
 2. **Display** — [x] both KG8 panel drivers reconstructed from the stock
-   kernel image and wired into `CONFIG_CUSTOM_KERNEL_LCM`.
-3. **Touch** — Novatek NT36xxx no-flash (SPI) + Synaptics TCM. The DTBO
-   (`fragment@17`) binds `novatek,NVT-ts-spi` with `novatek,swrst-n8-addr`,
-   `novatek,spi-rd-fast-addr`, `novatek,mp-support-dt`; the base DTB has a
-   `mediatek,touch` node and the DTBO overlays `tpd-resolution`,
-   `tpd-max-touch-num` and the `state_eint_*`/`state_rst_*` pinctrl states, so
-   the stock driver is the MTK-tpd integrated Novatek no-flash driver
-   (`TOUCHSCREEN_MTK_NT36xxx_NOFLASH_COMMON`, symbols `nvt_*` plus
-   `CTP_SPI_READ/WRITE`). This tree only has the standalone
-   `drivers/input/touchscreen/NT36672C` driver (same Novatek core, but it
-   wants `novatek,reset-gpio` / `novatek,irq-gpio` which the KG8 DTBO does not
-   provide) and the I2C-only MTK `NT36xxx` driver. Next step is either a
-   mtk_tpd glue around the Novatek no-flash core or teaching the standalone
-   driver to take its reset/irq from the mtk_tpd pinctrl states.
-4. **Charging** — RT9470D (adapt `rt9471.c`) and HL7138.
-5. **Fingerprint** — `tran_fp` (silead / sunwave) glue + SPI.
-6. **Cameras** — s5kgm1st, gc08a3, ov8856ff, gc02m1b, ov02b1b, gc6153.
-7. **Transsion bits** — `TRAN_*` configs, `F2FS_TRAN_GC`, `tran_gc` mount flag
-   (either port the f2fs hook or strip the flag from the ramdisk fstab).
-8. **Vendor modules** — align vermagic/symbol CRCs or build in-tree equivalents.
+   kernel image and wired into `CONFIG_CUSTOM_KERNEL_LCM`; brightness curve
+   fix pending verification (see root `README.md`).
+3. **Touch** — [x] Novatek NT36675 no-flash (SPI, firmware download from
+   `/vendor/firmware`), orientation fixed. Synaptics TCM not needed on this unit.
+4. **Charging** — [x] basic MTK PMIC charging; RT9470D and HL7138 still to port.
+5. **Fingerprint** — [x] `tran_fp` (silead / sunwave) glue + SPI.
+6. **Cameras** — [x] rear + front working (mirror/colour fixed); front flash
+   pending verification.
+7. **Transsion bits** — `tran_gc` mount flag accepted as a no-op; remaining
+   `TRAN_*` configs/drivers still to port.
+8. **Vendor modules** — Wi-Fi/BT via in-tree drivers, stock vendor `.ko`
+   blacklisted via cmdline.
 
 ## Other Transsion (Tecno / Infinix / itel) sources checked
 
