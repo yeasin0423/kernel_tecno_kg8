@@ -42,6 +42,9 @@
 #include <mach/upmu_hw.h>
 #include <mt-plat/mtk_boot.h>
 #include <mt-plat/charger_type.h>
+#include <mt-plat/charger_class.h>
+
+extern bool is_usb_rdy(void);
 
 #define __SW_CHRDET_IN_PROBE_PHASE__
 
@@ -98,9 +101,66 @@ static int chrdet_inform_psy_changed(enum charger_type chg_type,
 }
 
 
+static struct charger_device *kg8_primary_chg;
+
+static struct charger_device *kg8_get_primary_chg(void)
+{
+	if (!kg8_primary_chg)
+		kg8_primary_chg = get_charger_by_name("primary_chg");
+	return kg8_primary_chg;
+}
+
+/*
+ * KG8: ask the primary switching charger (RT9470D/RT9471D) for its BC1.2
+ * port type instead of always reporting STANDARD_HOST. This mirrors the
+ * stock hw_charging_get_charger_type(): wait for USB ready once per boot,
+ * then query charger_dev_get_ext_chgtyp(primary_chg).
+ */
 int hw_charging_get_charger_type(void)
 {
-	return STANDARD_HOST;
+	int boot_mode = get_boot_mode();
+	struct charger_device *chg;
+	int chg_type;
+	static bool usb_rdy_waited;
+
+	pr_info("%s: boot_mode = %d\n", __func__, boot_mode);
+	msleep(200);
+
+	if (boot_mode != RECOVERY_BOOT && !usb_rdy_waited) {
+		if (!is_usb_rdy()) {
+			int i;
+
+			pr_info("%s: usb not ready, wait\n", __func__);
+			for (i = 0; i < 200; i++) {
+				msleep(100);
+				if (is_usb_rdy())
+					break;
+			}
+			if (i >= 200)
+				pr_info("%s: usb ready timeout\n", __func__);
+			else
+				pr_info("%s: usb ready\n", __func__);
+		} else {
+			pr_info("%s: usb ready\n", __func__);
+		}
+		usb_rdy_waited = true;
+	}
+
+	chg = kg8_get_primary_chg();
+	if (!chg) {
+		pr_info("%s: no primary_chg, use STANDARD_HOST\n", __func__);
+		return STANDARD_HOST;
+	}
+
+	chg_type = charger_dev_get_ext_chgtyp(chg);
+	if (chg_type < 0) {
+		pr_info("%s: get_ext_chgtyp fail(%d), use STANDARD_HOST\n",
+			__func__, chg_type);
+		return STANDARD_HOST;
+	}
+
+	pr_info("%s: charger type = %d\n", __func__, chg_type);
+	return chg_type;
 }
 
 /*****************************************************************************

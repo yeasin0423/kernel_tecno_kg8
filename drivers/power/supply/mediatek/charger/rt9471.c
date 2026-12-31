@@ -2854,6 +2854,83 @@ static int rt9471_enable_cable_drop_comp(struct charger_device *chg_dev,
 	return rt9471_enable_pump_express(chip, true);
 }
 
+/*
+ * KG8: stock charger-type detection. The RT9470D/RT9471D performs BC1.2
+ * detection and reports the port type in STATUS[7:4]; this is the op the
+ * stock hw_charging_get_charger_type() calls on primary_chg.
+ */
+static int mtk_ext_chgdet(struct charger_device *chg_dev)
+{
+	struct rt9471_chip *chip = dev_get_drvdata(&chg_dev->dev);
+	int ret = 0, i = 0;
+	u8 status = 0, port = 0;
+	enum charger_type chg_type = CHARGER_UNKNOWN;
+	static const enum charger_type port_type[RT9471_PORTSTAT_MAX] = {
+		[RT9471_PORTSTAT_NOINFO] = CHARGER_UNKNOWN,
+		[RT9471_PORTSTAT_APPLE_10W] = APPLE_2_1A_CHARGER,
+		[RT9471_PORTSTAT_SAMSUNG_10W] = STANDARD_CHARGER,
+		[RT9471_PORTSTAT_APPLE_5W] = APPLE_1_0A_CHARGER,
+		[RT9471_PORTSTAT_APPLE_12W] = STANDARD_CHARGER,
+		[RT9471_PORTSTAT_NSDP] = NONSTANDARD_CHARGER,
+		[RT9471_PORTSTAT_SDP] = STANDARD_HOST,
+		[RT9471_PORTSTAT_CDP] = CHARGING_HOST,
+		[RT9471_PORTSTAT_DCP] = STANDARD_CHARGER,
+	};
+
+	if (chip->dev_id != RT9470D_DEVID && chip->dev_id != RT9471D_DEVID) {
+		dev_info(chip->dev, "%s: bc12 not supported, dev_id = 0x%02x\n",
+			 __func__, chip->dev_id);
+		return CHARGER_UNKNOWN;
+	}
+
+	dev_info(chip->dev, "%s: +\n", __func__);
+
+	Charger_Detect_Init();
+
+	/* Toggle BC1.2 enable: clear then set. */
+	ret = rt9471_i2c_update_bits(chip, RT9471_REG_DPDMDET, 0,
+				     RT9471_BC12_EN_MASK);
+	if (ret < 0)
+		goto out;
+	ret = rt9471_i2c_update_bits(chip, RT9471_REG_DPDMDET,
+				     RT9471_BC12_EN_MASK,
+				     RT9471_BC12_EN_MASK);
+	if (ret < 0)
+		goto out;
+
+	/* Poll STATUS.PORT_STAT for up to 2 s (100 x 20 ms). */
+	for (i = 0; i < 100; i++) {
+		msleep(20);
+		ret = rt9471_i2c_read_byte(chip, RT9471_REG_STATUS, &status);
+		if (ret < 0) {
+			dev_notice(chip->dev, "%s: read status fail(%d)\n",
+				   __func__, ret);
+			continue;
+		}
+		port = (status & RT9471_PORTSTAT_MASK) >>
+		       RT9471_PORTSTAT_SHIFT;
+		dev_info(chip->dev, "%s: port_stat = %d\n", __func__, port);
+		if (port == RT9471_PORTSTAT_NOINFO)
+			continue;
+		if (port < RT9471_PORTSTAT_APPLE_10W)
+			chg_type = NONSTANDARD_CHARGER;
+		else
+			chg_type = port_type[port];
+		break;
+	}
+
+	if (chg_type == CHARGER_UNKNOWN)
+		dev_info(chip->dev, "%s: timeout\n", __func__);
+
+out:
+	dev_info(chip->dev, "%s: chg_type = %d\n", __func__, chg_type);
+	/* Keep the USB PHY in BC1.2 mode for a DCP, release otherwise. */
+	if (chg_type != STANDARD_CHARGER)
+		Charger_Detect_Release();
+
+	return chg_type;
+}
+
 static struct charger_ops rt9471_chg_ops = {
 	/* cable plug in/out for primary charger */
 	.plug_in = rt9471_plug_in,
@@ -2915,6 +2992,7 @@ static struct charger_ops rt9471_chg_ops = {
 
 	/* charger type detection */
 	.enable_chg_type_det = rt9471_enable_chg_type_det,
+	.get_ext_chgtyp = mtk_ext_chgdet,
 
 	.dump_registers = rt9471_dump_registers,
 
