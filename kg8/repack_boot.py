@@ -128,6 +128,23 @@ def build(stock, kernel, out_path, pad_to_stock=True, ramdisk=None):
     if extra and len(cmdline) + len(extra) < 512:
         header[64:576] = b"\0" * 512
         header[64:64 + len(cmdline) + len(extra)] = cmdline + extra
+
+    # KG8 bring-up: the GSI system sepolicy does not grant
+    # hal_thermal_default (nor several vendor daemons) search access to
+    # sysfs_therm / sysfs "mm", so the MTK thermal HAL cannot read
+    # /sys/class/thermal/thermal_zone*/temp and reports no thermal status.
+    # We only flash boot.img (the policy lives on system), so run SELinux
+    # permissive for now.  Put it in the extra cmdline area, which has
+    # 1024 bytes and is preserved by the header copy above.
+    extra_cmdline = stock["extra"]
+    selinux = b"androidboot.selinux=permissive enforcing=0"
+    if selinux not in extra_cmdline and selinux not in cmdline:
+        if len(extra_cmdline) + 1 + len(selinux) < 1024:
+            new_extra = extra_cmdline + b" " + selinux
+            header[608:1632] = b"\0" * 1024
+            header[608:608 + len(new_extra)] = new_extra
+        else:
+            print("WARNING: extra cmdline full, selinux permissive not added")
     if stock["rec_size"]:
         # recovery_dtbo_offset is relative to the start of the image
         rec_off = page + align(len(kernel), page) + align(len(ramdisk), page)

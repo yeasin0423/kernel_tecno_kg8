@@ -530,6 +530,7 @@ static void tran_fp_enable_irq(struct tran_fp_data *tran_fp_dev)
 	if (1 == tran_fp_dev->irq_count) {
 		TRAN_FP_INFO(" irq already enabled\n");
 	} else {
+		reinit_completion(&tran_fp_dev->silfp_completion);
 		enable_irq(tran_fp_dev->irq);
 		tran_fp_dev->irq_count = 1;
 		TRAN_FP_DEBUG(" enable interrupt!\n");

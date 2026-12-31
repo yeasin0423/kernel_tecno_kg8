@@ -460,9 +460,40 @@ static void disp_pwm_set_enabled(struct cmdqRecStruct *cmdq,
  * Returns:
  *  PWM duty in [0, 1023]
  */
+/*
+ * KG8: the MTK AAL/PQ userspace service maps the Android brightness slider
+ * (1%..100%) onto FinalBacklight values in [128, 645] (observed on this
+ * panel: 1% -> 128, 100% -> 645).  Feeding that straight to the 10-bit PWM
+ * made the lowest setting far too bright (12.5% duty) and left the top half
+ * of the slider indistinguishable (the panel backlight saturates well
+ * before 63% duty).  Re-map the AAL output range onto a wider, perceptual
+ * (gamma ~2.0) curve: 128 -> 8 (dim), 645 -> 645 (unchanged maximum, so the
+ * LED is never over-driven), and 50% -> ~147 instead of ~370.  Values
+ * outside the AAL range are passed through linearly so HBM/direct writes
+ * keep working.
+ */
 static int disp_pwm_level_remap(enum disp_pwm_id_t id, int level_1024)
 {
-	return level_1024;
+	int min_in = 128, max_in = 645;
+	int min_out = 8, max_out = 645;
+	int norm, out;
+
+	if (level_1024 <= 0)
+		return 0;
+	if (level_1024 >= max_in) {
+		if (level_1024 >= 1023)
+			return 1023;
+		return max_out + (level_1024 - max_in) *
+			(1023 - max_out) / (1023 - max_in);
+	}
+	if (level_1024 < min_in) {
+		out = min_out * level_1024 / min_in;
+		return out < 1 ? 1 : out;
+	}
+	norm = (level_1024 - min_in) * 1000 / (max_in - min_in);
+	out = min_out + (int)((long long)(max_out - min_out) * norm * norm /
+		1000000);
+	return out;
 }
 
 #define LOGBUFFERSIZE 384

@@ -252,6 +252,11 @@ static int ocp81375_decouple_mode;
 static int ocp81375_keepstate_decouple_mode;
 static int ocp81375_en_ch1;
 static int ocp81375_en_ch2;
+
+static int ocp81375_is_on(int state)
+{
+	return state == OCP81375_ENABLE || state == OCP81375_ENABLE_FLASH;
+}
 static int ocp81375_set_torch_brightness(int channel,int regval)
 {
 	int led1regval = 0;
@@ -259,8 +264,9 @@ static int ocp81375_set_torch_brightness(int channel,int regval)
 	if (channel == OCP81375_CHANNEL_CH1){
 		ocp81375_flash_write(OCP81375_i2c_client,
 			OCP81375_REG_TORCH_LEVEL_LED1,regval&0x7f);
-		ocp81375_flash_write(OCP81375_i2c_client,
-			OCP81375_REG_TORCH_LEVEL_LED2,0x00);
+		if (!ocp81375_is_on(ocp81375_en_ch2))
+			ocp81375_flash_write(OCP81375_i2c_client,
+				OCP81375_REG_TORCH_LEVEL_LED2,0x00);
 	} else if (channel == OCP81375_CHANNEL_CH2){
 		/* OCP81375_REG_TORCH_LEVEL_LED1:
 		 * bit7 default=1,LED2 Torch Current is set to LED1 Torch Current,
@@ -274,12 +280,12 @@ static int ocp81375_set_torch_brightness(int channel,int regval)
 				OCP81375_REG_TORCH_LEVEL_LED2, 0x00);
 			ocp81375_flash_write(OCP81375_i2c_client,
 				OCP81375_REG_TORCH_LEVEL_LED1, (0x7f & led1regval));
-		} else {
+		} else if (!ocp81375_is_on(ocp81375_en_ch1)) {
 			ocp81375_flash_write(OCP81375_i2c_client,
 				OCP81375_REG_TORCH_LEVEL_LED1,0);
 		}
 		ocp81375_flash_write(OCP81375_i2c_client,
-			OCP81375_REG_TORCH_LEVEL_LED2,regval);
+			OCP81375_REG_TORCH_LEVEL_LED2,regval&0x7f);
 	} else {
 		pr_info("Error channel\n");
 		return -1;
@@ -295,8 +301,9 @@ static int ocp81375_set_strobe_brightness(int channel,int regval)
 	if (channel == OCP81375_CHANNEL_CH1){
 		ocp81375_flash_write(OCP81375_i2c_client,
 			OCP81375_REG_FLASH_LEVEL_LED1,regval&0x7f);
-		ocp81375_flash_write(OCP81375_i2c_client,
-			OCP81375_REG_FLASH_LEVEL_LED2,0x00);
+		if (!ocp81375_is_on(ocp81375_en_ch2))
+			ocp81375_flash_write(OCP81375_i2c_client,
+				OCP81375_REG_FLASH_LEVEL_LED2,0x00);
 	} else if (channel == OCP81375_CHANNEL_CH2) {
 		/* OCP81375_REG_FLASH_LEVEL_LED1:
 		 * bit7 default=1,LED2 Flash Current is set to LED1 Flash Current,
@@ -308,12 +315,12 @@ static int ocp81375_set_strobe_brightness(int channel,int regval)
 				OCP81375_REG_FLASH_LEVEL_LED1);
 			ocp81375_flash_write(OCP81375_i2c_client,
 				OCP81375_REG_FLASH_LEVEL_LED1,(0x7f&led1regval));
-		} else {
+		} else if (!ocp81375_is_on(ocp81375_en_ch1)) {
 			ocp81375_flash_write(OCP81375_i2c_client,
 				OCP81375_REG_FLASH_LEVEL_LED1,0);
 		}
 		ocp81375_flash_write(OCP81375_i2c_client,
-			OCP81375_REG_FLASH_LEVEL_LED2,regval);
+			OCP81375_REG_FLASH_LEVEL_LED2,regval&0x7f);
 	} else {
 		pr_info("Error channel\n");
 		return -1;
@@ -343,42 +350,17 @@ static int ocp81375_verify_level(int channel, int level)
 /* flashlight enable function */
 static int ocp81375_enable(int channel)
 {
-	int enableregval = 0;
+	int val = 0x08;	/* global enable */
 
-	if (channel == OCP81375_CHANNEL_CH1) {
-		if (ocp81375_en_ch1 == OCP81375_ENABLE_FLASH) {
-			ocp81375_flash_write(OCP81375_i2c_client,
-				OCP81375_REG_ENABLE, 0x0D);
-		} else{
-			if (ocp81375_keepstate_decouple_mode == 1) {//360 torch
-				enableregval =
-					ocp81375_flash_read(OCP81375_i2c_client,
-						OCP81375_REG_ENABLE);
-				ocp81375_flash_write(OCP81375_i2c_client,
-					OCP81375_REG_ENABLE, (0x09|enableregval));
-			} else{
-				ocp81375_flash_write(OCP81375_i2c_client,
-					OCP81375_REG_ENABLE, 0x09);
-			}
-		}
-	} else{
-		if (ocp81375_en_ch2 == OCP81375_ENABLE_FLASH) {
-			ocp81375_flash_write(OCP81375_i2c_client,
-				OCP81375_REG_ENABLE, 0x0E);
-		} else{
-			if (ocp81375_keepstate_decouple_mode == 1) {//360 torch
-				enableregval =
-					ocp81375_flash_read(OCP81375_i2c_client,
-						OCP81375_REG_ENABLE);
-				ocp81375_flash_write(OCP81375_i2c_client,
-					OCP81375_REG_ENABLE, (0x0A|enableregval));
-			} else{
-				ocp81375_flash_write(OCP81375_i2c_client,
-					OCP81375_REG_ENABLE, 0x0A);
-			}
-		}
-	}
+	/* compose both channels so dual-LED requests keep the other LED on */
+	if (ocp81375_is_on(ocp81375_en_ch1))
+		val |= 0x01 | (ocp81375_en_ch1 == OCP81375_ENABLE_FLASH ?
+			       0x04 : 0);
+	if (ocp81375_is_on(ocp81375_en_ch2))
+		val |= 0x02 | (ocp81375_en_ch2 == OCP81375_ENABLE_FLASH ?
+			       0x04 : 0);
 
+	ocp81375_flash_write(OCP81375_i2c_client, OCP81375_REG_ENABLE, val);
 	return 0;
 }
 
@@ -528,13 +510,13 @@ static int ocp81375_operate(int channel, int enable)
 	unsigned int s;
 	unsigned int ns;
 
-	/* setup enable/disable */
+	/* setup enable/disable; remember the state of each channel */
 	if (channel == OCP81375_CHANNEL_CH1) {
-		ocp81375_en_ch1 = enable;
+		ocp81375_en_ch1 = enable ? OCP81375_ENABLE : OCP81375_DISABLE;
 		if (ocp81375_en_ch1 && ocp81375_para[channel].flashmode)
 			ocp81375_en_ch1 = OCP81375_ENABLE_FLASH;
 	} else if (channel == OCP81375_CHANNEL_CH2) {
-		ocp81375_en_ch2 = enable;
+		ocp81375_en_ch2 = enable ? OCP81375_ENABLE : OCP81375_DISABLE;
 		if (ocp81375_en_ch2 && ocp81375_para[channel].flashmode)
 			ocp81375_en_ch2 = OCP81375_ENABLE_FLASH;
 	} else {
@@ -542,7 +524,7 @@ static int ocp81375_operate(int channel, int enable)
 		return -1;
 	}
 
-	/* decouple mode */
+	/* decouple mode: only one channel may be active at a time */
 	if (ocp81375_decouple_mode) {
 		if (channel == OCP81375_CHANNEL_CH1) {
 			ocp81375_en_ch2 = OCP81375_DISABLE;
@@ -553,43 +535,29 @@ static int ocp81375_operate(int channel, int enable)
 		}
 	}
 
-	/* operate flashlight and setup timer */
-	if ((ocp81375_en_ch1 != OCP81375_NONE) && (ocp81375_en_ch2 != OCP81375_NONE)) {
-		if ((ocp81375_en_ch1 == OCP81375_DISABLE) &&
-				(ocp81375_en_ch2 == OCP81375_DISABLE)) {
-			ocp81375_disable();
-			ocp81375_timer_cancel(OCP81375_CHANNEL_CH1);
-			ocp81375_timer_cancel(OCP81375_CHANNEL_CH2);
-		} else {
-			if (ocp81375_timeout_ms[OCP81375_CHANNEL_CH1] &&
-				ocp81375_en_ch1 != OCP81375_DISABLE) {
-				s = ocp81375_timeout_ms[OCP81375_CHANNEL_CH1] /
-					1000;
-				ns = ocp81375_timeout_ms[OCP81375_CHANNEL_CH1] %
-					1000 * 1000000;
-				ktime = ktime_set(s, ns);
-				ocp81375_timer_start(OCP81375_CHANNEL_CH1, ktime);
-			}
-			if (ocp81375_timeout_ms[OCP81375_CHANNEL_CH2] &&
-				ocp81375_en_ch2 != OCP81375_DISABLE) {
-				s = ocp81375_timeout_ms[OCP81375_CHANNEL_CH2] /
-					1000;
-				ns = ocp81375_timeout_ms[OCP81375_CHANNEL_CH2] %
-					1000 * 1000000;
-				ktime = ktime_set(s, ns);
-				ocp81375_timer_start(OCP81375_CHANNEL_CH2, ktime);
-			}
-			ocp81375_enable(channel);
-		}
-
-		/* clear flashlight state */
-		if ((ocp81375_keepstate_decouple_mode == 0)
-				|| (channel != OCP81375_CHANNEL_CH1))
-			ocp81375_en_ch1 = OCP81375_NONE;
-		if ((ocp81375_keepstate_decouple_mode == 0)
-				|| (channel != OCP81375_CHANNEL_CH2))
-			ocp81375_en_ch2 = OCP81375_NONE;
+	if (!ocp81375_is_on(ocp81375_en_ch1) &&
+	    !ocp81375_is_on(ocp81375_en_ch2)) {
+		ocp81375_disable();
+		ocp81375_timer_cancel(OCP81375_CHANNEL_CH1);
+		ocp81375_timer_cancel(OCP81375_CHANNEL_CH2);
+		return 0;
 	}
+
+	if (ocp81375_timeout_ms[OCP81375_CHANNEL_CH1] &&
+	    ocp81375_is_on(ocp81375_en_ch1)) {
+		s = ocp81375_timeout_ms[OCP81375_CHANNEL_CH1] / 1000;
+		ns = ocp81375_timeout_ms[OCP81375_CHANNEL_CH1] % 1000 * 1000000;
+		ktime = ktime_set(s, ns);
+		ocp81375_timer_start(OCP81375_CHANNEL_CH1, ktime);
+	}
+	if (ocp81375_timeout_ms[OCP81375_CHANNEL_CH2] &&
+	    ocp81375_is_on(ocp81375_en_ch2)) {
+		s = ocp81375_timeout_ms[OCP81375_CHANNEL_CH2] / 1000;
+		ns = ocp81375_timeout_ms[OCP81375_CHANNEL_CH2] % 1000 * 1000000;
+		ktime = ktime_set(s, ns);
+		ocp81375_timer_start(OCP81375_CHANNEL_CH2, ktime);
+	}
+	ocp81375_enable(channel);
 
 	return 0;
 }
@@ -629,9 +597,8 @@ static int ocp81375_ioctl(unsigned int cmd, unsigned long arg)
 		ocp81375_operate(channel, fl_arg->arg);
 		break;
 	case FLASH_IOC_GET_DUTY_NUMBER:
-		channel = (channel==0?1:0);
 		pr_info("FLASH_IOC_GET_DUTY_NUMBER(%d)\n",
-			g_project_current_config[0].duty_num);
+			g_project_current_config[channel].duty_num);
 		fl_arg->arg = g_project_current_config[channel].duty_num;
 		break;
 
@@ -642,7 +609,6 @@ static int ocp81375_ioctl(unsigned int cmd, unsigned long arg)
 		break;
 	case FLASH_IOC_GET_DUTY_CURRENT:
 		fl_arg->arg = ocp81375_verify_level(channel,fl_arg->arg);
-		channel = (channel==0?1:0);
 		pr_debug("FLASH_IOC_GET_DUTY_CURRENT(%d): %d\n",
 			channel,
 			g_project_current_config[channel].app_duty_current[fl_arg->arg]);
@@ -900,14 +866,56 @@ static int ocp81375_probe(struct platform_device *dev)
 		pr_info("Failed to add i2c driver.\n");
 		return -1;
 	}
-	for(;i<OCP81375_CHANNEL_NUM;i++){
-		ocp81375_para[i].min_flash_duty = 30;//must
-		ocp81375_para[i].flashmode = 0;//must
-		ocp81375_para[i].max_torch_current = 500;//config according to datasheet
-		ocp81375_para[i].max_flash_current = 2000;//config according to datasheet
-		ocp81375_para[i].duty_num = 0;//must
+	for (i = 0; i < OCP81375_CHANNEL_NUM; i++) {
+		/*
+		 * KG8: the tables were left empty by the OPPO reference, so
+		 * GET_DUTY_NUMBER returned 0 and every level mapped to
+		 * duty_reg_code[0] == 0 (no light / wrong current).
+		 *
+		 * 30 app levels:
+		 *   0..19  torch  : 3.9 mA/step, 7-bit code 1..127 (max 495 mA)
+		 *   20..29 strobe : 15.63 mA/step, code 32..127 (500..1985 mA)
+		 */
+		const int torch_levels = 20;
+		const int total_levels = 30;
+		int lv, reg;
+
+		ocp81375_para[i].min_flash_duty = torch_levels;
+		ocp81375_para[i].flashmode = 0;
+		ocp81375_para[i].max_torch_current = 495;
+		ocp81375_para[i].max_flash_current = 1985;
+		ocp81375_para[i].duty_num = total_levels;
 		memset(&ocp81375_para[i].duty_reg_code[0], 0,
 			sizeof(ocp81375_para[i].duty_reg_code));
+
+		memset(&g_project_current_config[i], 0,
+			sizeof(g_project_current_config[i]));
+		g_project_current_config[i].hw_limit[0] = 500;
+		g_project_current_config[i].hw_limit[1] = 2000;
+		g_project_current_config[i].sysui_torch[0] = 60;
+		g_project_current_config[i].sysui_torch[1] = 250;
+		g_project_current_config[i].fac_flash = 1000;
+		g_project_current_config[i].faceid_torch = 150;
+		g_project_current_config[i].torch_360 = 495;
+		g_project_current_config[i].phonecall = 150;
+		g_project_current_config[i].torch_duty_range[0] = 0;
+		g_project_current_config[i].torch_duty_range[1] =
+			torch_levels - 1;
+		g_project_current_config[i].duty_num = total_levels;
+
+		for (lv = 0; lv < total_levels; lv++) {
+			if (lv < torch_levels) {
+				reg = 1 + lv * 126 / (torch_levels - 1);
+				g_project_current_config[i].app_duty_current[lv] =
+					(reg * 39 + 5) / 10;
+			} else {
+				reg = 32 + (lv - torch_levels) * 95 /
+					(total_levels - torch_levels - 1);
+				g_project_current_config[i].app_duty_current[lv] =
+					reg * 1563 / 100;
+			}
+			ocp81375_para[i].duty_reg_code[lv] = reg;
+		}
 	}
 	pr_info("%s done.\n", __func__);
 

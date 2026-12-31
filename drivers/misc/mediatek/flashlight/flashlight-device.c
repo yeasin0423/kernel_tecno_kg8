@@ -74,8 +74,14 @@ const struct flashlight_device_id flashlight_id[] = {
 #elif defined(mt6768)
 const struct flashlight_device_id flashlight_id[] = {
 	/* {TYPE, CT, PART, "NAME", CHANNEL, DECOUPLE} */
-	{0, 0, 0, "flashlights-ocp81375", 0, 0},
-	{0, 1, 0, "flashlights-ocp81375", 1, 0},
+	/*
+	 * KG8: on this board OCP81375 CH1 (channel 0) drives the front
+	 * LED and CH2 (channel 1) drives the rear LED.  Torch and the
+	 * rear camera both use type 1 / ct 1 (index 0), so map it to
+	 * channel 1; ct 2 (index 1) is the front LED.
+	 */
+	{0, 0, 0, "flashlights-ocp81375", 1, 0},
+	{0, 1, 0, "flashlights-ocp81375", 0, 0},
 };
 #elif defined(mt6781)
 const struct flashlight_device_id flashlight_id[] = {

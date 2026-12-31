@@ -1759,7 +1759,6 @@ int disp_aal_set_param(struct DISP_AAL_PARAM __user *param,
 	if (copy_from_user(&g_aal_param, param,
 	sizeof(struct DISP_AAL_PARAM)) == 0) {
 		backlight_value = g_aal_param.FinalBacklight;
-        pr_err("backlight_value = %d \n", backlight_value);
 		/* set cabc gain zero when detect backlight */
 		/* setting equal to zero */
 		if (backlight_value == 0)
@@ -1801,7 +1800,6 @@ int disp_aal_set_param(struct DISP_AAL_PARAM __user *param,
 	disp_aal_flip_sram(cmdq, __func__);
 	disp_aal_trigger_refresh(g_aal_param.refreshLatency);
 	#ifndef OPLUS_BUG_STABILITY
-	backlight_brightness_set(backlight_value);
 	prev_backlight = backlight_value;
 	#endif /* OPLUS_BUG_STABILITY */
 

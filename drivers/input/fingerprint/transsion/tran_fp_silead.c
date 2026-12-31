@@ -149,7 +149,14 @@ static long silead_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	}
 	case 11: /* SIFP_IOC_ENABLE_IRQ */
 		if (dev->enable_irq) {
-			reinit_completion(&dev->silfp_completion);
+			/*
+			 * Only drop a stale completion when the IRQ was really
+			 * disabled.  If it is already enabled, a touch may have
+			 * arrived and completed it already; wiping it here made
+			 * the HAL miss that touch and retry (slow/missed scans).
+			 */
+			if (!dev->irq_count)
+				reinit_completion(&dev->silfp_completion);
 			dev->enable_irq(dev);
 			TRAN_FP_INFO("silead enable irq done");
 		}
@@ -160,10 +167,25 @@ static long silead_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		break;
 	case 14: /* SIFP_IOC_CLR_IRQ */
 		reinit_completion(&dev->silfp_completion);
+		dev->RcvIRQ = 0;
 		break;
 	case 13: /* SIFP_IOC_WAIT_IRQ */ {
 		long left;
 
+		/*
+		 * The silead INT line is held until the HAL reads the data
+		 * over SPI, and the IRQ is edge triggered.  An edge that
+		 * happened before we started waiting is not re-delivered, so
+		 * check the pin level first instead of sleeping until timeout.
+		 */
+		if (gpio_is_valid(dev->irq_gpio) &&
+		    gpio_get_value(dev->irq_gpio)) {
+			val = 1;
+			dev->RcvIRQ = 0;
+			if (put_user(val, (u8 __user *)arg))
+				ret = -EFAULT;
+			break;
+		}
 		left = wait_for_completion_interruptible_timeout(
 			&dev->silfp_completion,
 			msecs_to_jiffies(SIFP_WAIT_IRQ_TIMEOUT_MS));
@@ -172,6 +194,7 @@ static long silead_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			break;
 		}
 		val = (left > 0) ? 1 : 0;
+		dev->RcvIRQ = 0;
 		if (put_user(val, (u8 __user *)arg))
 			ret = -EFAULT;
 		break;
@@ -556,6 +579,7 @@ static long tran_spidev_ioctl(struct file *filp, unsigned int cmd,
 			spi->mode |= SPI_LSB_FIRST;
 		else
 			spi->mode &= ~SPI_LSB_FIRST;
+		spi_setup(spi);
 		return 0;
 	case SPI_IOC_RD_BITS_PER_WORD:
 		u8v = spi->bits_per_word ? spi->bits_per_word : 8;
@@ -566,6 +590,7 @@ static long tran_spidev_ioctl(struct file *filp, unsigned int cmd,
 		if (u8v != 8)
 			return -EINVAL;
 		spi->bits_per_word = u8v;
+		spi_setup(spi);
 		return 0;
 	case SPI_IOC_RD_MAX_SPEED_HZ:
 		return put_user(spi->max_speed_hz, (u32 __user *)arg);
@@ -575,6 +600,11 @@ static long tran_spidev_ioctl(struct file *filp, unsigned int cmd,
 		if (u32v < 1000)
 			return -EINVAL;
 		spi->max_speed_hz = u32v;
+		/* actually apply the new clock; without this the HAL's
+		 * 8 MHz setting stayed at the DT default (4 MHz) and every
+		 * scan read was slower than needed.
+		 */
+		spi_setup(spi);
 		return 0;
 	default:
 		if (_IOC_TYPE(cmd) == SPI_IOC_MAGIC && _IOC_NR(cmd) == 0)

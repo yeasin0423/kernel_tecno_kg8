@@ -38,6 +38,7 @@
 #include <linux/kthread.h>	/* For Kthread_run */
 #include <linux/platform_device.h>	/* platform device */
 #include <linux/time.h>
+#include <linux/jiffies.h>
 
 #include <linux/netlink.h>	/* netlink */
 #include <linux/kernel.h>
@@ -530,11 +531,8 @@ static const struct {
 	{ 3400, 0 },
 };
 
-static int kg8_fallback_soc(void)
+static int kg8_ocv_soc(int ocv)
 {
-	int vbat = battery_get_bat_voltage();		/* mV */
-	int cur = battery_get_bat_current() / 10;	/* mA, >0 charging */
-	int ocv = vbat - (cur * 50) / 1000;		/* 50 mOhm IR comp */
 	int i;
 
 	if (ocv >= kg8_ocv_curve[0].mv)
@@ -553,24 +551,101 @@ static int kg8_fallback_soc(void)
 	return 0;
 }
 
+/*
+ * KG8: the vendor fuelgauged daemon cannot talk to this tree's GM3 gauge
+ * ABI ("FG Version not match"), so gm.ui_soc never gets updated by the
+ * daemon and we have to compute SOC in the kernel.
+ *
+ * A raw OCV lookup every update made the percentage jump with the load
+ * current (96 -> 94 -> 97).  Instead anchor SOC to the rested OCV once and
+ * then integrate the MT6358 hardware coulomb counter (0.1 mAh units) from
+ * that anchor, which is what the daemon would have done.  When the load is
+ * light, slowly pull the result towards the OCV estimate to cancel coulomb
+ * counter drift.  Updates are rate limited to 1 Hz and the reported value
+ * moves by at most 1% per update.
+ */
+static bool kg8_fg_init;
 static bool kg8_fallback_active;
+static int kg8_fg_anchor_soc_x100;
+static int kg8_fg_anchor_car;
+static int kg8_fg_soc_x100;
+static int kg8_fg_last_pct;
+static unsigned long kg8_fg_last_jiffies;
 
 static void kg8_apply_fallback_soc(void)
 {
-	int soc;
+	int vbat, cur, car, qmax, ocv, ocv_soc;
+	int soc, soc_x100, delta, err;
 
 	if (gm.fixed_uisoc != 0xffff)
 		return;
 	/*
 	 * Only fall back while the vendor gauge has not supplied a value.
-	 * Once the fallback has run, keep refreshing it from voltage/current:
-	 * the gauge ABI mismatch is permanent, so returning early on
-	 * gm.ui_soc >= 0 froze the percentage at its first estimate.
+	 * Once the fallback has run, keep refreshing it: the gauge ABI
+	 * mismatch is permanent.
 	 */
 	if (gm.ui_soc >= 0 && !kg8_fallback_active)
 		return;
 
-	soc = kg8_fallback_soc();
+	if (kg8_fallback_active &&
+	    time_before(jiffies, kg8_fg_last_jiffies + msecs_to_jiffies(1000)))
+		return;
+	kg8_fg_last_jiffies = jiffies;
+
+	vbat = battery_get_bat_voltage();		/* mV */
+	cur = battery_get_bat_current_mA();		/* mA, >0 charging */
+	ocv = vbat - (cur * 50) / 1000;			/* 50 mOhm IR comp */
+	if (ocv < 3000)
+		ocv = 3000;
+	if (ocv > 4400)
+		ocv = 4400;
+	ocv_soc = kg8_ocv_soc(ocv);
+
+	car = gauge_get_coulomb();			/* 0.1 mAh, + charging */
+	qmax = fg_table_cust_data.fg_profile[gm.battery_id].q_max;
+	if (qmax < 500)
+		qmax = 2946;				/* KG8 cell nominal */
+	delta = car - kg8_fg_anchor_car;
+
+	if (!kg8_fg_init || delta < -(qmax * 10) / 2 ||
+	    delta > qmax * 20) {
+		/* first call or coulomb counter reset/wrap */
+		kg8_fg_anchor_car = car;
+		kg8_fg_anchor_soc_x100 = ocv_soc * 100;
+		kg8_fg_soc_x100 = ocv_soc * 100;
+		kg8_fg_init = true;
+	} else {
+		/* delta is 0.1 mAh; qmax is mAh -> delta*10 is x100 percent */
+		soc_x100 = kg8_fg_anchor_soc_x100 + delta * 1000 / qmax;
+		/* slow OCV correction when the load is light */
+		if (cur > -150 && cur < 150) {
+			err = ocv_soc * 100 - soc_x100;
+			if (err > 800)
+				err = 800;
+			if (err < -800)
+				err = -800;
+			soc_x100 += err / 16;
+			kg8_fg_anchor_soc_x100 += err / 16;
+		}
+		if (soc_x100 < 0)
+			soc_x100 = 0;
+		if (soc_x100 > 10000)
+			soc_x100 = 10000;
+		kg8_fg_soc_x100 = soc_x100;
+	}
+
+	soc = (kg8_fg_soc_x100 + 50) / 100;
+	if (soc > 100)
+		soc = 100;
+	if (soc < 0)
+		soc = 0;
+	if (kg8_fallback_active) {
+		if (soc > kg8_fg_last_pct + 1)
+			soc = kg8_fg_last_pct + 1;
+		if (soc < kg8_fg_last_pct - 1)
+			soc = kg8_fg_last_pct - 1;
+	}
+	kg8_fg_last_pct = soc;
 	kg8_fallback_active = true;
 	gm.ui_soc = soc;
 	gm.soc = soc;
@@ -683,7 +758,7 @@ static int battery_get_property(struct power_supply *psy,
 
 			q_max_mah =
 				fg_table_cust_data.fg_profile[
-				gm.battery_id].q_max / 10;
+				gm.battery_id].q_max;
 
 			q_max_uah = q_max_mah * 1000;
 			if (q_max_uah <= 100000) {

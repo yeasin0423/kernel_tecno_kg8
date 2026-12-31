@@ -73,10 +73,11 @@ irqreturn_t tran_irq(int irq, void *handle)
     wake_lock_timeout(&g_tran_fp_datap->tran_wakelock, msecs_to_jiffies(1500));
 #endif
 
+	tran_dev->RcvIRQ = 1;
 	tran_netlink_send(tran_dev, TRAN_NETLINK_IRQ);
 	tran_dev->sig_count++;
 	complete(&tran_dev->silfp_completion);
-	wake_up(&tran_dev->silfp_wait);
+	wake_up_interruptible(&tran_dev->silfp_wait);
 
 #ifdef FINGERPRINT_INTERRUPT_LOG
 	TRAN_FUNC_EXIT();
