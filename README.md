@@ -110,7 +110,7 @@ otherwise.
 - [x] Flashlight: rear LED from Quick Settings torch **and** camera flash
 - [x] Battery percentage and cycle count from the stock `fuelgauged` daemon (build 36)
 - [x] Basic charging through the MTK PMIC path (USB), battery temperature
-- [ ] AC / fast charging (RT9470D + HL7138 drivers not built yet, see below)
+- [ ] AC / fast charging (RT9471 built in build 37; HL7138 divider charger still missing)
 
 ### Build 36 verified on device
 
@@ -138,34 +138,34 @@ logs confirm:
       - the kernel OCV fallback turns itself off once the daemon sends
         `SET_KERNEL_UISOC` (and resumes only if the daemon is silent > 60 s).
 
-### Next: charger ICs and fast charging (build 37 candidate)
+### Build 37: networking + fast charging (pending device verification)
 
-Run 36 logs show charging is stuck at USB SDP (500 mA, `Charging slowly`) even
-when an AC adapter is attached. Root cause from the logs and the stock kernel:
+Build 37 (commits `1ee6ea51f`, `cbd39f304`; CI run `52987331643`, artifact
+`kg8-kernel-37`, sha256 `bac538f683470eed1141f57e5c6216c0a71bc5fbe814039642e653fac95ef164`)
+contains two fixes:
 
-- `mtk_charger` prints `*** Error : can't find primary charger ***` and
-  `pca_mtk_chg_probe get primary_chg fail`; `charger_thread` then logs
-  `setting:500 500 type:1` and `mtk_pe20_check_charger: stop ... chr_type = 1`.
-- Build 36 has **zero** `rt9471` / `hl7138` symbols (stock vmlinux has both).
-  `kg8_defconfig` keeps the stock symbol `CONFIG_CHARGER_RT9470D=y`, which this
-  tree's Kconfig does not define, while `CONFIG_CHARGER_RT9471` is not set and
-  `rt9471.o` is missing from the charger Makefile.
-- Charger type detection is also stubbed: MT6358 `pmic_dummy_chr_type_det.c`
-  always returns `STANDARD_HOST`, whereas the stock
-  `hw_charging_get_charger_type()` calls `charger_dev_get_ext_chgtyp()` on the
-  primary charger and stock RT9471 implements `mtk_ext_chgdet()` (BC1.2 via
-  `DPDMDET` 0x0E / `STATUS` 0x0F). Without it `chr_type` stays 1, so AC
-  current limits and PE+/PE+2.0 never start.
+- **GSI networking**: reverted MediaTek's `bpf: fix ubsan error` patch
+  (ALPS05247589 / gist `8af7735c6c38`). Its
+  `sizeof(array->value) < elem_size * index` check in
+  `array_map_update_elem()` always fails for `index > 0` because `array->value`
+  is a flexible array member, so `netd` BPF maps were never populated and the
+  device had no connectivity on GSI.
+- **Charger / fast charge**: enabled `CONFIG_CHARGER_RT9471=y` and built
+  `rt9471.o` (the stock symbol `CONFIG_CHARGER_RT9470D` does not exist in this
+  tree's Kconfig and `rt9471.o` was missing from the charger Makefile). Added
+  the `get_ext_chgtyp` charger op and `mtk_ext_chgdet()` in `rt9471.c`
+  (DPDMDET BC1.2 toggle + STATUS port poll, matching the stock vmlinux), and
+  made MT6358 `hw_charging_get_charger_type()` query `primary_chg`. This
+  restores `primary_chg`, lets `pca_mtk_chg` register PE+/PE+2.0, and detects
+  AC/DCP chargers correctly.
 
-Planned fix: add `rt9471.o` (`CONFIG_CHARGER_RT9471=y`), add the
-`get_ext_chgtyp` charger op + BC1.2 port-status reporting, and later port the
-HL7138 divider-charger driver for 33 W direct charging.
+Still open for full 33 W charging: the HL7138 divider-charger driver is not
+built yet.
 
 ### Known gaps / next steps
 
-- [ ] Charger ICs: build RT9470D (rt9471.c) and HL7138 divider-charger drivers
-      and restore stock charger-type detection (BC1.2) so AC / PE+ fast
-      charging works (currently USB SDP 500 mA only).
+- [ ] HL7138 divider-charger driver (33 W direct charging); RT9471 + BC1.2
+      charger-type detection landed in build 37.
 - [ ] Transsion extras: `TRAN_*` drivers, `F2FS_TRAN_GC`, `tran_gc`
 - [ ] Audio, sensors, GPS/FM: unverified / not ported yet
 - [ ] Vendor `.ko` modules: align vermagic/CRCs or build in-tree equivalents
@@ -182,6 +182,7 @@ HL7138 divider-charger driver for 33 W direct charging.
 | 34 | `90d92a5f8` | yes | **Front flash fixed** (vendor ioctl nr 254 slide control works, 0 ioctl errors, no crashes). Battery SOC still rose 76 -> 83 in 2 min: the average-current helper returns 0.1 mA units and the IR drop was 10x too large. |
 | 35 | `8afa5eb06` | no | Built (CI run `52972191675`, artifact `kg8-kernel-35`, sha256 `5f9a7ff78447f7d852f771beb6654ce58c65197479b6373e0a50bd5eea749d44`): battery SOC with instantaneous current in mA, measured 150 mOhm ESR, filtered OCV, 1 % deadband, avg current /10, expanded `kg8_soc` log. Expected ~89 % at 4.306 V rested OCV. |
 | 36 | `f90947b05` | yes | **Battery percentage and cycle count fixed** (`CAPACITY` matches Android, `CYCLE_COUNT=933`, no daemon ABI errors). Brightness, flashlight, camera, fingerprint still fine. Charging stuck at USB SDP 500 mA: RT9471/HL7138 drivers not built and MT6358 charger-type detection stubbed (see next steps). |
+| 37 | `cbd39f304` | no | Built (CI run `52987331643`, artifact `kg8-kernel-37`, sha256 `bac538f683470eed1141f57e5c6216c0a71bc5fbe814039642e653fac95ef164`): revert MTK BPF array-map bounds check (GSI networking); enable RT9471 charger + BC1.2 charger-type detection (AC/PE+ fast charging). HL7138 divider charger still missing. |
 
 ## Credits / license
 
