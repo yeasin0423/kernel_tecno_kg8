@@ -574,6 +574,8 @@ static int kg8_ocv_soc(int ocv)
 static bool kg8_fg_init;
 static bool kg8_fallback_active;
 static bool kg8_ui_init;
+static bool kg8_ocv_filt_init;
+static int kg8_ocv_filt_mv;
 static int kg8_fg_anchor_soc_x100;
 static int kg8_fg_anchor_car;
 static int kg8_fg_soc_x100;
@@ -600,7 +602,7 @@ static int kg8_qmax_mah(void)
 
 void kg8_apply_fallback_soc(void)
 {
-	int vbat, cur, car, qmax, ocv, ocv_soc;
+	int vbat, cur, avg, car, qmax, ocv, ocv_soc, ocv_filt_soc;
 	int soc, soc_x100, delta, err, step, raw_soc;
 
 	if (gm.fixed_uisoc != 0xffff)
@@ -611,12 +613,20 @@ void kg8_apply_fallback_soc(void)
 	 * mismatch), so it never sends SET_KERNEL_UISOC.  Keep a kernel-side
 	 * OCV + coulomb-counter SOC authoritative instead.
 	 *
-	 * Build 33 used the instantaneous current for the OCV IR drop and
-	 * corrected towards OCV on every call.  The charger loop makes the
-	 * instantaneous current swing by several amps, so the voltage-derived
-	 * SOC swung 100 -> 98 in a couple of minutes.  Use the hardware
-	 * average current, only correct when the battery is really rested and
-	 * then at most 1 % per 10 s, and smooth the UI value (1 % / 10 s).
+	 * Build 34 used battery_get_bat_avg_current() as if it returned mA,
+	 * but it returns 0.1 mA units (POWER_SUPPLY_CURRENT_AVG multiplies
+	 * it by 100 to get uA).  The IR drop was therefore 10x too large:
+	 * at 0.24 A charging the OCV estimate was pulled down by 191 mV
+	 * (SOC 76 % instead of ~89 %), then the 10 s correction dragged the
+	 * reported level up 76 -> 83 in two minutes.
+	 *
+	 * Measurements from the run 34 log (instantaneous current + vbat):
+	 *   +115 mA @ 4325 mV, -573 mA @ 4221 mV, -464 mA @ 4235 mV,
+	 *   +302 mA @ 4351 mV  =>  ESR ~150 mOhm, rested OCV ~4306 mV.
+	 * The hardware average current lags these load steps, so use the
+	 * instantaneous current (already in mA) for the IR drop and filter
+	 * the resulting OCV.  The OCV curve below matches the stock KG8
+	 * battery0_profile_t0 table (4.435 V = 100 %, 4.306 V = 89 %).
 	 */
 	if (kg8_fallback_active &&
 	    time_before(jiffies, kg8_fg_last_jiffies + msecs_to_jiffies(500)))
@@ -624,13 +634,22 @@ void kg8_apply_fallback_soc(void)
 	kg8_fg_last_jiffies = jiffies;
 
 	vbat = battery_get_bat_voltage();		/* mV */
-	cur = battery_get_bat_avg_current();		/* mA, >0 charging */
-	ocv = vbat - (cur * 80) / 1000;			/* 80 mOhm IR comp */
+	cur = battery_get_bat_current_mA();		/* mA, >0 charging */
+	avg = battery_get_bat_avg_current() / 10;	/* 0.1 mA -> mA */
+	ocv = vbat - (cur * 150) / 1000;		/* 150 mOhm ESR */
 	if (ocv < 3300)
 		ocv = 3300;
-	if (ocv > 4450)
-		ocv = 4450;
+	if (ocv > 4435)
+		ocv = 4435;
+
+	if (!kg8_ocv_filt_init) {
+		kg8_ocv_filt_mv = ocv;
+		kg8_ocv_filt_init = true;
+	} else {
+		kg8_ocv_filt_mv += (ocv - kg8_ocv_filt_mv) / 8;
+	}
 	ocv_soc = kg8_ocv_soc(ocv);
+	ocv_filt_soc = kg8_ocv_soc(kg8_ocv_filt_mv);
 
 	car = gauge_get_coulomb();			/* 0.1 mAh, + charging */
 	qmax = kg8_qmax_mah();
@@ -640,25 +659,26 @@ void kg8_apply_fallback_soc(void)
 	    delta > qmax * 20) {
 		/* first call or coulomb counter reset/wrap */
 		kg8_fg_anchor_car = car;
-		kg8_fg_anchor_soc_x100 = ocv_soc * 100;
-		kg8_fg_soc_x100 = ocv_soc * 100;
+		kg8_fg_anchor_soc_x100 = ocv_filt_soc * 100;
+		kg8_fg_soc_x100 = ocv_filt_soc * 100;
 		kg8_fg_init = true;
 		kg8_fg_last_corr_jiffies = jiffies;
 	} else {
-		/* delta is 0.1 mAh; qmax is mAh -> delta*10 is x100 percent */
+		/* delta is 0.1 mAh; qmax is mAh -> delta*1000/qmax is x100 % */
 		soc_x100 = kg8_fg_anchor_soc_x100 + delta * 1000 / qmax;
 		/*
-		 * Gently re-anchor to the OCV estimate (using the hardware
-		 * average current for the IR drop) at most once per 10 s.
-		 * The step is limited to 1 % (2 % when far off) so a noisy
-		 * ADC sample can never move the reported level quickly, but
-		 * a wrong boot anchor still converges within a minute or so.
+		 * Gently re-anchor to the filtered OCV estimate at most once
+		 * per 10 s, only when the average current is moderate, and
+		 * with a 1 % deadband so ESR/ADC noise cannot move the level.
+		 * Step is limited to 1 % (2 % when >5 % off).
 		 */
-		if (cur > -2500 && cur < 2500 &&
+		if (avg > -800 && avg < 800 &&
 		    time_after(jiffies, kg8_fg_last_corr_jiffies +
 			       msecs_to_jiffies(10000))) {
-			err = ocv_soc * 100 - soc_x100;
-			step = (err > 600 || err < -600) ? 200 : 100;
+			err = ocv_filt_soc * 100 - soc_x100;
+			step = (err > 500 || err < -500) ? 200 : 100;
+			if (err > -100 && err < 100)
+				err = 0;
 			if (err > step)
 				err = step;
 			if (err < -step)
@@ -712,8 +732,9 @@ void kg8_apply_fallback_soc(void)
 	if (time_after(jiffies, kg8_fg_last_log_jiffies +
 		       msecs_to_jiffies(30000))) {
 		kg8_fg_last_log_jiffies = jiffies;
-		pr_info("kg8_soc: vbat=%d cur=%d ocv=%d ocv_soc=%d car=%d raw=%d ui=%d\n",
-			vbat, cur, ocv, ocv_soc, car, raw_soc, soc);
+		pr_info("kg8_soc: vbat=%d cur=%d avg=%d ocv=%d filt=%d filt_soc=%d car=%d raw=%d ui=%d\n",
+			vbat, cur, avg, ocv, kg8_ocv_filt_mv, ocv_filt_soc,
+			car, raw_soc, soc);
 	}
 }
 

@@ -110,37 +110,31 @@ otherwise.
 - [x] Flashlight: rear LED from Quick Settings torch **and** camera flash
 - [x] Basic charging through the MTK PMIC path (USB), battery temperature
 
-### Fixes pending device verification (build 34)
+### Fixes pending device verification (build 35)
 
-Build 33 results on device: **brightness is fixed** (12-bit identity pipeline,
-1/25/50/75/100 % all distinct). Two issues remain — battery percentage and the
-front-camera flash. Root causes found from the run 33 logs + stock vmlinux:
+Build 34 results on device: **front-camera flash is fixed** (slide control
+works; dmesg shows `ocp81375 slide ch=0 pct=100 -> level=19` and
+`ocp81375_operate ch=0 enable=1`, no ioctl failures, no crashes). Battery
+percentage was still wrong.
 
-- [ ] **Battery percentage**: `fuelgauged` never sends SOC/UISOC (its GM3 ABI
-      check fails every 10 s: `cmds:88 87 table:764 664 kcmds:16 14 get:12 10`),
-      so the build 33 kernel fallback was the only source. It used the
-      *instantaneous* current for the OCV IR drop and corrected towards OCV on
-      every 500 ms call; the charger loop swings the instantaneous current by
-      several amps, so the derived SOC dropped 100 -> 98 in 3 minutes while
-      plugged in at 4.45 V. Build 34 uses the hardware *average* current
-      (FG_IAVG), an 80 mOhm IR compensation, re-anchors to OCV at most once per
-      10 s with a 1-2 % step, and smooths the UI value to 1 % / 10 s. It also
-      logs `kg8_soc: vbat=... cur=... ocv=... ocv_soc=... car=... raw=... ui=...`
-      every 30 s. `gm.soc` (used by the charger) is the raw coulomb SOC while
-      `gm.ui_soc` / `BAT_CAPACITY` is the smoothed value.
-- [ ] **Front-camera flash**: the run 33 log shows the camera HAL never sends
-      `SET_DUTY` or `SET_ONOFF(1)` for the front camera (`type_id=2, ct_id=1`).
-      With flash on it sends **ioctl nr 254** with arg 50 every 60 ms; the
-      kernel returned `-ENOTTY` (`StrobeDrvFlashlightFops: ioctl failed:
-      type/ct (2,1) Inappropriate ioctl for device`). Disassembly of the stock
-      vmlinux shows nr 254 is a vendor "slide" command: stock `flashlight-core`
-      maps a 10..100 % value onto the per-channel `torch_duty_range[0..1]` and
-      sends internal cmd 21 to the driver, which sets the level *and* enables
-      the channel. Build 34 implements nr 254 in the ocp81375 driver with the
-      same mapping and enables the channel.
+- [ ] **Battery percentage**: run 34 logs show the fallback SOC rising
+      76 -> 77 -> 79 -> 83 in 2 minutes while the battery was only getting
+      ~0.1-0.3 A net on a 500 mA USB port. Root cause: `battery_get_bat_avg_current()`
+      returns **0.1 mA** units (`POWER_SUPPLY_CURRENT_AVG = value * 100` uA), but
+      build 34 treated it as mA. The IR drop was therefore 10x too large
+      (191 mV instead of 19 mV at 0.24 A), anchoring SOC at 76 % and clamping
+      OCV to 100 % under discharge. Fitting the run 34 samples
+      (`+115 mA @ 4325 mV`, `-573 mA @ 4221 mV`, `-464 mA @ 4235 mV`,
+      `+302 mA @ 4351 mV`) gives ESR = **150 mOhm** and rested OCV = **4306 mV**
+      (89 % on the stock KG8 `battery0_profile_t0` table). Build 35 uses the
+      instantaneous current (already in mA) for the 150 mOhm IR drop, filters
+      the resulting OCV (EWMA 1/8), divides the average current by 10 for the
+      re-anchor gate, adds a 1 % deadband, and logs
+      `kg8_soc: vbat=... cur=... avg=... ocv=... filt=... filt_soc=... car=... raw=... ui=...`
+      every 30 s.
 
-Build 33 verified: brightness fixed (12-bit pipeline), rear torch/camera flash
-and fingerprint still fine.
+Build 34 verified: front flash + slide brightness, rear torch/camera flash,
+fingerprint, Wi-Fi, cameras, brightness all fine.
 
 ### Known gaps / next steps
 
@@ -161,7 +155,8 @@ and fingerprint still fine.
 | 31 | `7815f96c0` | yes | Rear flashlight works (torch + camera); fingerprint fine; 1 % brightness fixed. 50–100 % still identical; battery % still wrong; front-camera flash dead; thermal HAL works in enforcing. |
 | 32 | `43d328c9d` | yes | 50–100 % brightness now differ (12-bit input accepted), but brightness ramps/jumps because the rest of the pipeline stayed 10-bit; front-camera flash still dead; battery % still drops too fast (daemon overrides kernel fallback). |
 | 33 | `defbc5bca` | yes | **Brightness fixed** (1/25/50/75/100 % all distinct, no jumps); rear torch + camera flash + fingerprint fine. Battery % still dropped 100 -> 98 in 3 min while plugged in (fallback used instantaneous current + per-call OCV correction). Front flash still dead: camera HAL uses vendor ioctl nr 254, which the kernel rejected with `-ENOTTY`. |
-| 34 | `90d92a5f8` | no | Built (CI run `52967398384`, artifact `kg8-kernel-34`, sha256 `b7286d8bcda1086dbf292142529256a1b886123c1e31537979bfec7cf520fb52`): fixes the two remaining issues — battery SOC from hardware average current + slow OCV re-anchor + UI smoothing; front flash via vendor ioctl nr 254 (slide percent -> torch level + enable, stock behaviour). |
+| 34 | `90d92a5f8` | yes | **Front flash fixed** (vendor ioctl nr 254 slide control works, 0 ioctl errors, no crashes). Battery SOC still rose 76 -> 83 in 2 min: the average-current helper returns 0.1 mA units and the IR drop was 10x too large. |
+| 35 | (pending) | no | Battery SOC: instantaneous current in mA with measured 150 mOhm ESR, filtered OCV, 1 % deadband, avg current /10, expanded `kg8_soc` log. Expected ~89 % at 4.306 V rested OCV. |
 
 ## Credits / license
 
