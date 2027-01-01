@@ -121,7 +121,12 @@ otherwise.
 
 ### Not working / open
 
-- [ ] USB OTG host mode — fix in build 39 (pending device test)
+- [ ] Camera auto-focus / portrait / manual focus — build 40 brought the AF
+      rail up but the vendor HAL requests the `Dummy` motor name; build 41 maps
+      it to `FP5516WE4AF` (pending device test)
+- [ ] USB OTG host mode — works since build 40, but the Settings "USB OTG"
+      toggle does not control it; build 41 adds dual_role write support so the
+      toggle gates host mode (pending device test)
 - [ ] Battery percentage / cycle count — still inaccurate on device; deferred
 - [ ] AC / fast charging — still does not work on device; deferred
 - [ ] Wired headset detection / FM radio — not verified yet
@@ -271,7 +276,8 @@ items below.
 | 37 | `cbd39f304` | yes | Revert MTK BPF array-map bounds check (GSI networking); RT9471 charger + BC1.2 charger-type detection built. **Fast charging still does not work on device** — deferred, needs more testing/logs; HL7138 divider charger still missing. Battery percentage still inaccurate. |
 | 38 | `9e62fe72b` | yes | **Speaker audio fixed** (AW PA on `tran_audio,audio` node: `pa_type_gpio = 405` value 1, `extamp_gpio = 476`, `tran_ext_amp_switch+++ ON/OFF` on playback); video plays with sound, Bluetooth earbuds connect and A2DP audio works. Battery percentage and fast charging still deferred. |
 | 39 | `a2faf0117` | yes | USB OTG host mode: always register `otg_iddig` driver, set `vbus_control = 1`, parse `fake_typec_otg_detect` + `AUX_IN4_CHG` IIO channel, validate OTG insert (180..400 mV) in `do_host_work()` before enabling MUSB host mode + RT9471 OTG boost. OTG adapter triggers IDDIG but reads ~510 mV, rejected by 180..400 mV window. Battery percentage and fast charging still deferred. |
-| 40 | pending | pending | Camera AF: replace OPLUS PMIC LDO path with stock regulator control (vldo28/cam0_vcamaf/camaf_m1_pmic) and add stock `FP5516WE4AF` motor driver. USB OTG: widen IDDIG acceptance to 180..800 mV and log ADC/devinfo; improved log collector. Battery percentage and fast charging still deferred. |
+| 40 | `74b4df0d4` | yes | **USB OTG works** (IDDIG + 180..800 mV window, RT9471 OTG boost, host enumerates). AF power rail now comes up (`regulator_get cam0_vcamaf`, no more `pmic_camaf set 2800 fail`), but **focus / portrait / manual modes still dead**: the vendor HAL asks for motor name `Dummy` (its lens-list lookup fails), which the kernel rejects. OTG is not controlled by the Settings toggle. Battery percentage and fast charging still deferred. |
+| 41 | pending | pending | AF: map the HAL's `Dummy` motor request to `FP5516WE4AF` so AF init succeeds. USB OTG: make dual_role_usb `mode`/`power_role`/`data_role` writable and gate host mode on it, so the Settings "USB OTG" toggle (phh prop `persist.sys.phh.transsion.usbotg`) controls OTG. Battery percentage and fast charging still deferred. |
 
 ### Build 40: camera AF (FP5516WE4AF + vldo28) and OTG detection diagnostics
 
@@ -307,6 +313,40 @@ Expected on device:
   focus modes instead of only OFF.
 - OTG: `do_host_work ... ret = <mV> (val=... devinfo6a=...)`,
   `work start, is_host=0, host_on=1`, `rt9471_enable_otg en = 1`.
+
+### Build 41: camera AF via `Dummy` mapping + OTG toggle control
+
+Build 40 run logs (kernel `#3 SMP PREEMPT Fri Jan 1 23:00:50 CST 2027`) showed:
+
+- `MAINAF [AFRegulatorCtrl] Camera Power enable` — the AF rail now powers up.
+- `MAINAF [AF_SetMotorName] requested Motor Name : Dummy` — the stock vendor
+  HAL never asks for `FP5516WE4AF`; its lens-list lookup falls back to the
+  `Dummy` entry. The kernel returned `-1`, so AF init aborted and
+  `dumpsys` reported `afAvailableModes [0]` (OFF only) for the back camera.
+- OTG host mode works: IDDIG insert → `do_host_work ... ret = 511` →
+  `work start, is_host=0, host_on=1` → `rt9471_enable_otg en = 1`. But the
+  Phh "USB OTG" toggle only sets `persist.sys.phh.transsion.usbotg`; the
+  `dual-role-usb20` `mode` attribute is read-only (`property_is_writeable`
+  returned 0), so the toggle had no effect.
+
+Build 41 changes:
+
+- `drivers/misc/mediatek/lens/main/main_lens.c` — when the HAL requests the
+  `Dummy` motor name (and no list entry matches), bind it to the KG8 main
+  motor `FP5516WE4AF` instead of failing, and log
+  `kg8: Dummy request -> FP5516WE4AF`.
+- `drivers/misc/mediatek/usb20/mtk_dual_role.c` — `mode`, `power_role` and
+  `data_role` are now writable. `dfp` / `source` / `host` allow OTG host mode,
+  `ufp` / `sink` / `device` block it and tear down an active host session.
+- `drivers/misc/mediatek/usb20/mt6768/usb20_host.c` — host mode stays allowed
+  by default (so OTG works without touching Settings); `do_host_work()` drops
+  IDDIG inserts while OTG is disabled and re-arms the interrupt.
+
+Expected on device:
+- Camera: `MAINAF [AF_SetMotorName] kg8: Dummy request -> FP5516WE4AF`,
+  `TargetPosition = ...` on focus, and `afAvailableModes` listing focus modes.
+- OTG: `kg8: otg host allowed = 0` when the Settings toggle is off (OTG
+  adapter ignored), `kg8: otg host allowed = 1` when on.
 
 ## Credits / license
 

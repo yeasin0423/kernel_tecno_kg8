@@ -76,14 +76,56 @@ static int mt_dual_role_get_prop(struct dual_role_phy_instance *dual_role,
 static int mt_dual_role_prop_is_writeable(
 	struct dual_role_phy_instance *dual_role, enum dual_role_property prop)
 {
-	/* not support writeable */
-	return 0;
+	switch (prop) {
+	case DUAL_ROLE_PROP_MODE:
+	case DUAL_ROLE_PROP_PR:
+	case DUAL_ROLE_PROP_DR:
+		return 1;
+	default:
+		return 0;
+	}
 }
 
+/*
+ * KG8: the USB OTG toggle in Settings writes "dfp"/"ufp" (or the
+ * power/data role) to this dual_role_usb instance.  Use it to gate host
+ * mode: dfp/source/host allows OTG, ufp/sink/device blocks it and tears
+ * down an active host session.
+ */
 static int mt_dual_role_set_prop(struct dual_role_phy_instance *dual_role,
 			enum dual_role_property prop, const unsigned int *val)
 {
-	/* do nothing */
+	bool allow;
+
+	switch (prop) {
+	case DUAL_ROLE_PROP_MODE:
+		if (*val != DUAL_ROLE_PROP_MODE_DFP &&
+		    *val != DUAL_ROLE_PROP_MODE_UFP &&
+		    *val != DUAL_ROLE_PROP_MODE_NONE)
+			return -EINVAL;
+		allow = (*val == DUAL_ROLE_PROP_MODE_DFP);
+		break;
+	case DUAL_ROLE_PROP_PR:
+		if (*val != DUAL_ROLE_PROP_PR_SRC &&
+		    *val != DUAL_ROLE_PROP_PR_SNK &&
+		    *val != DUAL_ROLE_PROP_PR_NONE)
+			return -EINVAL;
+		allow = (*val == DUAL_ROLE_PROP_PR_SRC);
+		break;
+	case DUAL_ROLE_PROP_DR:
+		if (*val != DUAL_ROLE_PROP_DR_HOST &&
+		    *val != DUAL_ROLE_PROP_DR_DEVICE &&
+		    *val != DUAL_ROLE_PROP_DR_NONE)
+			return -EINVAL;
+		allow = (*val == DUAL_ROLE_PROP_DR_HOST);
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	dev_info(dual_role->dev.parent, "kg8: otg host allowed = %d\n", allow);
+	mt_usb_otg_set_host_allowed(allow);
+	dual_role_instance_changed(dual_role);
 	return 0;
 }
 

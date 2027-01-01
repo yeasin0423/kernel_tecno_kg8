@@ -722,6 +722,34 @@ static long AF_SetMotorName(__user struct stAF_MotorName *pstMotorName)
 			break;
 		}
 	}
+
+	/*
+	 * KG8: the stock vendor camera HAL asks for the "Dummy" lens entry
+	 * (fallback when it cannot map the sensor id to a motor) and then
+	 * aborts AF init when the kernel rejects the name.  This phone only
+	 * has one main motor (FP5516WE4AF), so bind the Dummy request to it
+	 * instead of failing.  Logged so we can see it in dmesg.
+	 */
+	if (g_pstAF_CurDrv == NULL &&
+	    (strcmp(stMotorName.uMotorName, "Dummy") == 0 ||
+	     strcmp(stMotorName.uMotorName, "DUMMY") == 0)) {
+		for (i = 0; i < MAX_NUM_OF_LENS; i++) {
+			if (g_stAF_DrvList[i].uEnable != 1)
+				break;
+			if (strcmp(g_stAF_DrvList[i].uDrvName,
+				   AFDRV_FP5516WE4AF) == 0) {
+				LOG_INF("kg8: Dummy request -> %s\n",
+					AFDRV_FP5516WE4AF);
+				g_pstAF_CurDrv = &g_stAF_DrvList[i];
+				i4RetValue =
+					g_pstAF_CurDrv->pAF_SetI2Cclient(
+						g_pstAF_I2Cclient,
+						&g_AF_SpinLock,
+						&g_s4AF_Opened);
+				break;
+			}
+		}
+	}
 	return i4RetValue;
 }
 

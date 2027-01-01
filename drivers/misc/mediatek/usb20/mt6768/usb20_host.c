@@ -115,6 +115,26 @@ static ktime_t ktime_start, ktime_end;
 static bool fake_typec_otg_detect;
 static bool fake_otg_insert;
 static struct iio_channel *otg_iddig_iio;
+/*
+ * KG8: OTG host mode is allowed by default (so plugging an OTG adapter
+ * just works), but the framework can turn it off/on through the
+ * dual_role_usb "mode" attribute (Settings -> USB OTG toggle writes
+ * dfp/ufp).  When disabled, IDDIG inserts are ignored and an active
+ * host session is torn down.
+ */
+static bool otg_host_allowed = true;
+
+void mt_usb_otg_set_host_allowed(bool allow)
+{
+	DBG(0, "otg host allowed = %d\n", allow);
+
+	if (otg_host_allowed == allow)
+		return;
+
+	otg_host_allowed = allow;
+	if (!allow && mtk_musb && mtk_musb->is_host)
+		mt_usb_host_disconnect(0);
+}
 
 static struct musb_fifo_cfg fifo_cfg_host[] = {
 { .hw_ep_num = 1, .style = MUSB_FIFO_TX,
@@ -621,6 +641,17 @@ static void do_host_work(struct work_struct *data)
 	 * spurious/charger event, so re-arm the interrupt for the opposite
 	 * edge and stay in device mode.
 	 */
+	if (work->ops == CONNECTION_OPS_CONN && !otg_host_allowed) {
+		DBG(0, "OTG host disabled, ignore insert\n");
+		fake_otg_insert = true;
+		if (iddig_eint_num > 0) {
+			irq_set_irq_type(iddig_eint_num, IRQF_TRIGGER_HIGH);
+			enable_irq(iddig_eint_num);
+		}
+		kfree(work);
+		return;
+	}
+
 	if (fake_typec_otg_detect && otg_iddig_iio &&
 	    work->ops == CONNECTION_OPS_CONN) {
 		int val = 0, ret;
