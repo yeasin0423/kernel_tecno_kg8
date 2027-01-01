@@ -547,6 +547,38 @@ OTG note: the kernel handles a toggle in ~0.2 s (work start -> RT9471 enable
 -> work end); the remaining delay is in the userspace property handler and
 USB enumeration, matching stock behaviour.
 
+### Build 48: stop re-initialising the VCM on every mode switch
+
+Run 47 device logs: the AF rail stayed powered across back-camera mode
+switches (`AF power off scheduled in 2000 ms`, no delayed off between the
+sub-2 s switches) and OTG is confirmed fixed, but the mechanical click was
+still audible when switching modes/camera.
+
+Two remaining causes in the lens path:
+
+1. `main_lens.c` still powered the AF rail down after a 2 s idle (cutting it
+   while the front camera was open, and again after closing the camera), so
+   the back-camera VCM snapped to rest and back.
+2. `DW9800WAF.c` ran `initdrv()` on the first `AFIOC_T_MOVETO` after every
+   `AF_Open` (`*g_pAF_Opened == 1`).  `initdrv()` pulses the VCM control
+   register 0x02 (standby/active), which releases the lens and produces the
+   click, and the HAL re-opens the AF device on every mode/camera switch.
+   In addition `i2c_read()` checked for a 2-byte send instead of 1, so the
+   position readback always failed and the cached position was reset to 0
+   on every open.
+
+Build 48 changes:
+- `main_lens.c`: the AF rail (`cam0_vcamaf`) is enabled once and left on
+  (no delayed power-off); Stage 2 only logs `AF power kept on`.
+- `DW9800WAF.c`: `initdrv()` runs only the first time or when the rail was
+  actually power-cycled; otherwise the current position is read back from
+  the VCM (with `i2c_read()` fixed) and the lens is not touched when the
+  HAL requests the position it already holds.
+- New dmesg line `DW9800WAF reopen: target=... pos=... need_init=...`
+  (once per AF open) shows what the HAL requests and whether the driver had
+  to re-initialise.
+- `collect_logs.sh`: include `DW9800WAF` lines in `dmesg_camera.txt`.
+
 ## Credits / license
 
 - Kernel: Linux 4.14.186, GPL-2.0 (see `COPYING`).

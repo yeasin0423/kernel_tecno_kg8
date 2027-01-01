@@ -57,7 +57,7 @@ sh_cmd last_kmsg.txt "cat /proc/last_kmsg"
 # ---------------------------------------------------------------- camera / AF
 sh_cmd dumpsys_media_camera.txt "dumpsys media.camera"
 sh_cmd camera_devnodes.txt "ls -l /dev/camera* /dev/video* /dev/media* 2>&1"
-sh_cmd dmesg_camera.txt "dmesg | grep -iE 'MAINAF|AF_|AFRegulator|kg8: Dummy|lens|imgsensor|sensor_idx|fp5516|TargetPosition' | tail -500"
+sh_cmd dmesg_camera.txt "dmesg | grep -iE 'MAINAF|AF_|AFRegulator|kg8: Dummy|lens|imgsensor|sensor_idx|fp5516|DW9800WAF|TargetPosition' | tail -500"
 sh_cmd camera_lenslist.txt "timeout 20 grep -rl 'FP5516WE4AF' /vendor/lib64 /vendor/lib /vendor/bin /vendor/etc 2>/dev/null; echo ==; timeout 20 grep -rl 'Dummy' /vendor/lib64/libcam*.so /vendor/bin/hw/camerahalserver 2>/dev/null; echo ==; for f in /vendor/lib64/libcameracustom.so /vendor/lib64/libcam.hal3a.v3.so; do echo -- \$f; ls -l \$f 2>&1; done"
 
 # ---------------------------------------------------------------- OTG toggle state

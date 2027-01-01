@@ -47,13 +47,25 @@ static unsigned long g_u4AF_MACRO = 1023;
 static unsigned long g_u4TargetPosition;
 static unsigned long g_u4CurrPosition;
 
+/*
+ * KG8: the vendor camera HAL closes and re-opens the AF device on every
+ * mode / camera switch.  Re-running initdrv() each time pulses the VCM
+ * control register (0x02) which releases the lens (audible click) and
+ * loses the current position.  When the AF rail stayed powered the VCM is
+ * still initialised and holding its position, so only initialise it again
+ * if it never was, or if the rail was powered off in the meantime.
+ */
+extern int g_kg8_af_rail_off_count;
+static bool g_vcm_initialized;
+static int g_vcm_rail_off_count = -1;
+
 static int i2c_read(u8 a_u2Addr, u8 *a_puBuff)
 {
 	int i4RetValue = 0;
 	char puReadCmd[1] = { (char)(a_u2Addr) };
 
 	i4RetValue = i2c_master_send(g_pstAF_I2Cclient, puReadCmd, 1);
-	if (i4RetValue != 2) {
+	if (i4RetValue != 1) {
 		LOG_INF(" I2C write failed!!\n");
 		return -1;
 	}
@@ -78,8 +90,12 @@ static u8 read_data(u8 addr)
 
 static int s4DW9800WAF_ReadReg(unsigned short *a_pu2Result)
 {
-	*a_pu2Result = (read_data(0x03) << 8) + (read_data(0x04) & 0xff);
+	u8 hi = 0, lo = 0;
 
+	if (i2c_read(0x03, &hi) || i2c_read(0x04, &lo))
+		return -1;
+
+	*a_pu2Result = ((unsigned short)hi << 8) | (lo & 0xff);
 	return 0;
 }
 
@@ -167,25 +183,27 @@ static inline int moveAF(unsigned long a_u4Position)
 	}
 
 	if (*g_pAF_Opened == 1) {
-		unsigned short InitPos;
+		unsigned short InitPos = 0;
+		bool need_init = (!g_vcm_initialized) ||
+			(g_vcm_rail_off_count != g_kg8_af_rail_off_count);
 
-		initdrv();
-		ret = s4DW9800WAF_ReadReg(&InitPos);
-
-		if (ret == 0) {
-			LOG_INF("Init Pos %6d\n", InitPos);
-
-			spin_lock(g_pAF_SpinLock);
-			g_u4CurrPosition = (unsigned long)InitPos;
-			spin_unlock(g_pAF_SpinLock);
-
-		} else {
-			spin_lock(g_pAF_SpinLock);
-			g_u4CurrPosition = 0;
-			spin_unlock(g_pAF_SpinLock);
+		if (need_init) {
+			initdrv();
+			if (s4DW9800WAF_ReadReg(&InitPos) != 0)
+				InitPos = 0;
+			g_vcm_initialized = true;
+			g_vcm_rail_off_count = g_kg8_af_rail_off_count;
+		} else if (s4DW9800WAF_ReadReg(&InitPos) != 0 ||
+			   InitPos > g_u4AF_MACRO) {
+			/* keep the cached position if readback fails */
+			InitPos = (unsigned short)g_u4CurrPosition;
 		}
 
+		pr_info("DW9800WAF reopen: target=%lu pos=%u need_init=%d\n",
+			a_u4Position, InitPos, need_init);
+
 		spin_lock(g_pAF_SpinLock);
+		g_u4CurrPosition = (unsigned long)InitPos;
 		*g_pAF_Opened = 2;
 		spin_unlock(g_pAF_SpinLock);
 	}
