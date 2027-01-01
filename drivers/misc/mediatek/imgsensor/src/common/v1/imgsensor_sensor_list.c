@@ -23,25 +23,48 @@
  *     mediatek\custom\common\hal\imgsensor\src\sensorlist.cpp
  */
 struct IMGSENSOR_INIT_FUNC_LIST kdSensorList[MAX_NUM_OF_SUPPORT_SENSOR] = {
+/*
+ * KG8: entry order must match the stock KG8 kernel exactly.  The vendor
+ * camera HAL indexes its per-sensor configuration (AF motor name,
+ * afAvailableModes, lens metadata) by the index of the entry in this list,
+ * so a different order or a missing entry shifts every sensor onto the
+ * wrong configuration (main camera gets the depth sensor's "no AF" entry,
+ * front camera gets the main camera's AF entry and crashes).
+ *
+ * Stock order:
+ *   0 ov02b1b_mipi_raw   1 s5kgm1st_mipi_raw   2 s5kgm1stext2_mipi_raw
+ *   3 ov8856ff_mipi_raw  4 gc08a3_mipi_raw     5 gc02m1b_mipi_raw
+ *   6 gc6153_serial_yuv
+ */
+#if defined(OV02B1B_MIPI_RAW)
+	{OV02B1B_MIPI_SENSOR_ID,
+	SENSOR_DRVNAME_OV02B1B_MIPI_RAW,
+	OV02B1B_MIPI_RAW_SensorInit},
+#endif
+#if defined(S5KGM1ST_MIPI_RAW)
+	{S5KGM1ST_SENSOR_ID,
+	SENSOR_DRVNAME_S5KGM1ST_MIPI_RAW,
+	S5KGM1ST_MIPI_RAW_SensorInit},
+#endif
 #if defined(S5KGM1STEXT2_MIPI_RAW)
 	{S5KGM1STEXT2_SENSOR_ID,
 	SENSOR_DRVNAME_S5KGM1STEXT2_MIPI_RAW,
-	S5KGM1ST_MIPI_RAW_SensorInit},
+	S5KGM1STEXT2_MIPI_RAW_SensorInit},
 #endif
 #if defined(OV8856FF_MIPI_RAW)
 	{OV8856FF_SENSOR_ID,
 	SENSOR_DRVNAME_OV8856FF_MIPI_RAW,
 	OV8856FF_MIPI_RAW_SensorInit},
 #endif
+#if defined(GC08A3_MIPI_RAW)
+	{GC08A3MIPI_SENSOR_ID,
+	SENSOR_DRVNAME_GC08A3_MIPI_RAW,
+	GC08A3_MIPI_RAW_SensorInit},
+#endif
 #if defined(GC02M1B_MIPI_RAW)
 	{GC02M1B_RAW_SENSOR_ID,
 	SENSOR_DRVNAME_GC02M1B_MIPI_RAW,
 	GC02M1B_MIPI_RAW_SensorInit},
-#endif
-#if defined(OV02B1B_MIPI_RAW)
-	{OV02B1B_MIPI_SENSOR_ID,
-	SENSOR_DRVNAME_OV02B1B_MIPI_RAW,
-	OV02B1B_MIPI_RAW_SensorInit},
 #endif
 #if defined(GC6153_SERIAL_YUV)
 	{GC6153_SENSOR_ID,
@@ -67,11 +90,6 @@ struct IMGSENSOR_INIT_FUNC_LIST kdSensorList[MAX_NUM_OF_SUPPORT_SENSOR] = {
 	{S5K4H7SUB_SENSOR_ID,
 	SENSOR_DRVNAME_S5K4H7SUB_MIPI_RAW,
 	S5K4H7SUB_MIPI_RAW_SensorInit},
-#endif
-#if defined(GC08A3_MIPI_RAW)
-	{GC08A3MIPI_SENSOR_ID,
-	SENSOR_DRVNAME_GC08A3_MIPI_RAW,
-	GC08A3_MIPI_RAW_SensorInit},
 #endif
 #if defined(GC08A3SUB_MIPI_RAW)
 	{GC08A3SUBMIPI_SENSOR_ID,

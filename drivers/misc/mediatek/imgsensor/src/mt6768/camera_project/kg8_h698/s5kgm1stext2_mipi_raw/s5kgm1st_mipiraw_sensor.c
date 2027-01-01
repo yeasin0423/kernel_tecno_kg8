@@ -8846,7 +8846,7 @@ static struct SENSOR_FUNCTION_STRUCT sensor_func = {
 	close
 };
 
-UINT32 S5KGM1ST_MIPI_RAW_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc)
+UINT32 S5KGM1STEXT2_MIPI_RAW_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc)
 //UINT32 IMX214_MIPI_SensorInit(PSENSOR_FUNCTION_STRUCT *pfFunc)
 {
 	/* To Do : Check Sensor status here */
@@ -8854,4 +8854,4 @@ UINT32 S5KGM1ST_MIPI_RAW_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc)
 		*pfFunc=&sensor_func;
 	}
 	return ERROR_NONE;
-}	/*	S5KGM1ST_MIPI_RAW_SensorInit	*/
+}	/*	S5KGM1STEXT2_MIPI_RAW_SensorInit	*/

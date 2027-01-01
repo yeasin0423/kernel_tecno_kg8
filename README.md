@@ -455,6 +455,71 @@ Expected on device:
   plugged) → `do_host_work ... work start`, `rt9471_enable_otg`, USB device
   enumerates.
 
+### Build 45: OTG re-enable ADC check, IDDIG IRQ balance, AF SETPARA
+
+Run 44 logs (`dmesg_camera.txt`, `dumpsys_media_camera.txt`):
+
+- **AF still dead**: `MAINAF [AF_SetMotorName] requested Motor Name : Dummy`
+  and `dumpsys` device 0 (BACK) still reported `afAvailableModes [0]`, while
+  devices 1 and 2 (FRONT) reported `[0 1 2 3 4]`.  The HAL then crashed in
+  `NS3Av3::AfMgr::getFocusRange` (null lens) when the front camera ran AF.
+- **OTG**: `Unbalanced enable for IRQ 67` on repeated toggles.
+
+Build 45 changes:
+- `usb20_host.c`: IDDIG IRQ enable/disable is tracked and balanced; enabling
+  host mode reads `AUX_IN4_CHG` directly and only starts host mode when an
+  adapter is present; the IDDIG direction is derived from the requested state.
+- `FP5516WE4AF.c`: accept `AFIOC_S_SETPARA` instead of returning `-EPERM`.
+- `ov8856ff`: OTP (AWB/LSC) load/apply disabled again (unverified port).
+
+### Build 46: restore the stock KG8 sensor list order (AF / portrait fix)
+
+Root cause of the dead auto-focus and the front-camera AF crash:
+
+The vendor camera HAL keeps its per-sensor configuration (AF motor name,
+`afAvailableModes`, lens metadata) in a table indexed by the **index of the
+sensor in the kernel's `kdSensorList`**.  Stock KG8 order (extracted from the
+stock kernel image at `0x1888048`, 48-byte entries `{u32 id, char name[32]}`):
+
+| idx | name | id |
+|---|---|---|
+| 0 | `ov02b1b_mipi_raw` | `0x02b1` |
+| 1 | `s5kgm1st_mipi_raw` | `0xf8d1` |
+| 2 | `s5kgm1stext2_mipi_raw` | `0x2000f8d1` |
+| 3 | `ov8856ff_mipi_raw` | `0x885b` |
+| 4 | `gc08a3_mipi_raw` | `0x08a3` |
+| 5 | `gc02m1b_mipi_raw` | `0x02e1` |
+| 6 | `gc6153_serial_yuv` | `0x6153` |
+
+Build 42 renamed the main driver and dropped `s5kgm1st_mipi_raw`, leaving
+`kdSensorList` as `[s5kgm1stext2, ov8856ff, gc02m1b, ov02b1b, gc6153,
+gc08a3]`.  Every sensor therefore landed on another sensor's configuration:
+
+- index 0 (main) -> stock entry 0 = `ov02b1b` -> no AF, motor `Dummy`,
+  `afAvailableModes [0]`;
+- index 1 (front) -> stock entry 1 = `s5kgm1st` -> AF enabled on a camera with
+  no VCM -> `AfMgr::getFocusRange` null-lens crash.
+
+Build 46 changes:
+- restore `kg8_h698/s5kgm1st_mipi_raw/` (stock driver, `S5KGM1ST_SENSOR_ID`
+  `0xF8D1`, 16-bit module-id read) and rename the ext2 driver's init symbol to
+  `S5KGM1STEXT2_MIPI_RAW_SensorInit`;
+- reorder `kdSensorList` in `common/v1/imgsensor_sensor_list.c` to the exact
+  stock order above;
+- `kg8_defconfig`: `CONFIG_CUSTOM_KERNEL_IMGSENSOR` back to the stock string
+  `"s5kgm1st_mipi_raw s5kgm1stext2_mipi_raw gc08a3_mipi_raw ov8856ff_mipi_raw
+  gc02m1b_mipi_raw ov02b1b_mipi_raw gc6153_serial_yuv"` (probe order);
+- `imgsensor_cfg_table.c`: separate power-sequence entries for
+  `s5kgm1st_mipi_raw` and `s5kgm1stext2_mipi_raw`.
+
+Expected on device:
+- `dmesg`: `S5KGM1ST get_imgsensor_id success: 0xf8d1`, `imgsensor_set_driver:
+  [0][1][s5kgm1st_mipi_raw]` and `[1][3][ov8856ff_mipi_raw]`;
+- `dumpsys media.camera`: device 0 `afAvailableModes [0 1 2 3 4]`, devices 1/2
+  `[0]`;
+- `MAINAF [AF_SetMotorName] requested Motor Name : FP5516WE4AF` and
+  `TargetPosition = ...` when focusing; no `AfMgr::getFocusRange` crash.
+
 ## Credits / license
 
 - Kernel: Linux 4.14.186, GPL-2.0 (see `COPYING`).
