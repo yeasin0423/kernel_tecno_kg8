@@ -182,14 +182,33 @@ void mt_usb_otg_set_host_allowed(bool allow)
 	 * The adapter may still be plugged after host mode was disabled.
 	 * The IDDIG line cannot be trusted at this point (the disconnect
 	 * re-arm can consume a spurious edge while the adapter stays in),
-	 * so always let the connect work validate the AUX_IN4 ADC and start
-	 * host mode when the adapter is really present.  The work re-arms
-	 * the IRQ for the opposite edge when the ADC rejects it.
+	 * so check the AUX_IN4 ADC directly: if an OTG adapter is present
+	 * queue the connect work (it re-validates the ADC), otherwise make
+	 * sure the IRQ is armed for the next LOW-edge insert.
 	 */
 	if (mtk_musb && mtk_musb->is_host)
 		return;
-	if (iddig_req_host || fake_otg_insert ||
-	    (fake_typec_otg_detect && otg_iddig_iio)) {
+
+	if (fake_typec_otg_detect && otg_iddig_iio) {
+		int val = 0, ret, mv;
+
+		ret = iio_read_channel_processed(otg_iddig_iio, &val);
+		if (ret >= 0) {
+			mv = (val * 1500) >> 12;
+			DBG(0, "host allowed: otg adc = %d mV\n", mv);
+			if (mv >= 180 && mv < 801) {
+				fake_otg_insert = false;
+				kg8_iddig_irq_disable();
+				mt_usb_host_connect(0);
+				return;
+			}
+		}
+		irq_set_irq_type(iddig_eint_num, IRQF_TRIGGER_LOW);
+		kg8_iddig_irq_enable();
+		return;
+	}
+
+	if (iddig_req_host || fake_otg_insert) {
 		fake_otg_insert = false;
 		kg8_iddig_irq_disable();
 		mt_usb_host_connect(0);
@@ -908,14 +927,24 @@ static irqreturn_t mt_usb_ext_iddig_int(int irq, void *dev_id)
 {
 	iddig_cnt++;
 
-	iddig_req_host = !iddig_req_host;
-	DBG(0, "id pin assert, %s\n", iddig_req_host ?
-			"connect" : "disconnect");
-
-	if (iddig_req_host)
-		mt_usb_host_connect(0);
-	else
+	/*
+	 * KG8: derive the direction from the last requested host state
+	 * instead of blindly toggling.  The line is re-armed for HIGH while
+	 * host mode is active (edge = unplug) and for LOW in device mode
+	 * (edge = plug), so the previous request tells us which transition
+	 * this interrupt represents.  Toggling lost sync after a spurious
+	 * edge while the adapter stayed plugged, which made the next unplug
+	 * look like a plug.
+	 */
+	if (typec_req_host) {
+		iddig_req_host = false;
+		DBG(0, "id pin assert, disconnect\n");
 		mt_usb_host_disconnect(0);
+	} else {
+		iddig_req_host = true;
+		DBG(0, "id pin assert, connect\n");
+		mt_usb_host_connect(0);
+	}
 	kg8_iddig_irq_disable();
 	return IRQ_HANDLED;
 }
