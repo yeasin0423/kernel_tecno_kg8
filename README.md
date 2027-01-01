@@ -124,14 +124,16 @@ otherwise.
 - [ ] Camera auto-focus / portrait / manual focus — build 42 reports the main
       sensor as `S5KGM1STEXT2` (stock KG8 identity, ID `0x2000F8D1`) so the
       vendor HAL's lens list resolves to `FP5516WE4AF` instead of `Dummy`;
-      build 43 restores the main-sensor power sequence that build 42 broke
-      (pending device test)
+      build 43 restored the main-sensor power sequence; build 44 fixes the
+      16-bit truncation of the 32-bit sensor ID in `open()` (pending device
+      test)
 - [ ] Front camera quality — build 43 restores the stock init-table values and
       ports the ov8856 OTP (AWB + LSC) load/apply path from stock (pending
       device test)
-- [ ] USB OTG host mode — works since build 40; build 43 attaches the
-      `OTG_CTL` sysfs node to the DT's existing `tran_battery` device so the
-      Phh "USB OTG" toggle can gate host mode (pending device test)
+- [ ] USB OTG host mode — works since build 40; build 43 attached the
+      `OTG_CTL` sysfs node to the DT's existing `tran_battery` device; build 44
+      re-runs the host connect work when host mode is enabled while an OTG
+      adapter is already plugged (pending device test)
 - [ ] Battery percentage / cycle count — still inaccurate on device; deferred
 - [ ] AC / fast charging — still does not work on device; deferred
 - [ ] Wired headset detection / FM radio — not verified yet
@@ -284,7 +286,8 @@ items below.
 | 40 | `74b4df0d4` | yes | **USB OTG works** (IDDIG + 180..800 mV window, RT9471 OTG boost, host enumerates). AF power rail now comes up (`regulator_get cam0_vcamaf`, no more `pmic_camaf set 2800 fail`), but **focus / portrait / manual modes still dead**: the vendor HAL asks for motor name `Dummy` (its lens-list lookup fails), which the kernel rejects. OTG is not controlled by the Settings toggle. Battery percentage and fast charging still deferred. |
 | 41 | `6a0932482` | yes | AF: `Dummy` motor request mapped to `FP5516WE4AF` (motor opens, `initAF` succeeds), but `dumpsys` still reports `afAvailableModes [0]` and the HAL crashes in `AfMgr::getFocusRange` because the vendor HAL identifies the main sensor as `S5KGM1STEXT2` while the kernel reported `S5KGM1ST` (`0xF8D1`). USB OTG still works, but the Phh toggle writes `tran_battery/OTG_CTL`, which did not exist, so the toggle still did nothing. Battery percentage and fast charging still deferred. |
 | 42 | `3ca8911a0` | yes | Camera AF rename to `S5KGM1STEXT2` works for the HAL lens list, but **the back camera no longer starts**: the power-sequence table in `imgsensor_cfg_table.c` was still guarded by `S5KGM1ST_MIPI_RAW`, so the new `s5kgm1stext2_mipi_raw` name matched no power entry (`enable list NULL`, `get_imgsensor_id failed`, `No imgsensor alive`). OTG toggle still did nothing: `platform_device_register_simple("tran_battery")` fails with `-EEXIST` because the DT already has a `tran_battery` device, so `OTG_CTL` never appeared. Front camera quality still below stock (OTP/LSC disabled). CI run `53166152165`, image sha256 `faec00ab420dceb01e13fba75261a3a109bca7f26d241a6ba8d7f9df897db8df`. |
-| 43 | `6fe384807` | pending | **Back camera power sequence fixed** (power table now covers `S5KGM1STEXT2_MIPI_RAW`), **OTG_CTL attached to the existing DT `tran_battery` device** so the Phh toggle works, **ov8856 front camera OTP/LSC + stock init table restored** for stock-like quality. Local build, image sha256 `b58ab3776a5b13f09e303185616aabed932b8b5b5d6bbf23d41986be3f0a2758`. Battery percentage and fast charging still deferred. |
+| 43 | `6fe384807` | yes | OTG_CTL node now exists (`kg8: OTG_CTL ready`) and the Phh toggle writes 0/1, but **OTG still did not start**: the driver only reacts to a new IDDIG edge, so enabling host mode while the adapter was already plugged (the IDDIG edge had been ignored) did nothing. **Camera still did not open**: `open()` stored `imgsensor_info.sensor_id` (`0x2000F8D1`) in a `kal_uint16`, truncating it to `0xF8D1`, so the ID check right after the "open success" print failed and returned `ERROR_SENSOR_CONNECT_FAIL` (HAL logged `configure - No such device`). Front camera OTP could not be evaluated because the camera HAL never got past the main sensor. Local build, image sha256 `b58ab3776a5b13f09e303185616aabed932b8b5b5d6bbf23d41986be3f0a2758`. |
+| 44 | pending | **Camera open fixed**: `open()` uses `kal_uint32 sensor_id` so the `0x2000F8D1` ID check passes. **OTG enable fixed**: `mt_usb_otg_set_host_allowed(true)` re-runs the connect work when an OTG adapter is already plugged (and the IDDIG edge was ignored while disabled). Front camera OTP from build 43 stays in. Local build, image sha256 `2276c837511675a5f09fea0fdfdf13af74a60cc53ac2de0402cdc417c2033418`. Battery percentage and fast charging still deferred. |
 
 ### Build 40: camera AF (FP5516WE4AF + vldo28) and OTG detection diagnostics
 
@@ -423,6 +426,34 @@ Expected on device:
   + plug is ignored, toggle ON + plug enters host mode.
 - Front camera: `dmesg | grep OV8856` shows `Apply the sensor OTP`; color and
   shading should match stock.
+
+### Build 44: camera open ID truncation + OTG enable-while-plugged
+
+Run 43 logs showed the previous two fixes were only half working:
+
+- **Camera still did not open**: dmesg printed
+  `S5KGM1STEXT2 open success: 0xf8d1` instead of `0x2000f8d1`. `open()` declared
+  `kal_uint16 sensor_id`, so assigning `imgsensor_info.sensor_id` (`0x2000F8D1`)
+  truncated it to `0xF8D1`; the check `if (imgsensor_info.sensor_id != sensor_id)`
+  immediately returned `ERROR_SENSOR_CONNECT_FAIL`, and the HAL reported
+  `configure (operationMode:0) - No such device`. Fixed by making it
+  `kal_uint32`.
+- **OTG did not start when enabled after plugging**: `OTG_CTL` worked
+  (`kg8: OTG_CTL set to 1` → `otg host allowed = 1`), but the driver only acts
+  on a new IDDIG edge. Timeline from the log: adapter plugged at 292 s while
+  host was disabled → `OTG host disabled, ignore insert`; toggle set to 1 at
+  297 s → nothing; toggle off/plug again at 318 s → ignored; toggle to 1 at
+  322 s → still nothing. `mt_usb_otg_set_host_allowed(true)` now checks
+  `iddig_req_host || fake_otg_insert` and re-issues `mt_usb_host_connect(0)`
+  with the IRQ disabled so the connect work re-arms it cleanly.
+- Front camera OTP from build 43 remains in place and can now be tested.
+
+Expected on device:
+- Camera: `S5KGM1STEXT2 open success: 0x2000f8d1`, no `No such device` in
+  `dumpsys media.camera`, preview works, `afAvailableModes [0 1 2 3 4]`.
+- OTG: enable the toggle, plug the adapter (or enable it while already
+  plugged) → `do_host_work ... work start`, `rt9471_enable_otg`, USB device
+  enumerates.
 
 ## Credits / license
 

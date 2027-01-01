@@ -123,6 +123,8 @@ static struct iio_channel *otg_iddig_iio;
  * host session is torn down.
  */
 static bool otg_host_allowed = true;
+static bool typec_req_host;
+static bool iddig_req_host;
 
 bool mt_usb_otg_host_allowed(void)
 {
@@ -137,8 +139,26 @@ void mt_usb_otg_set_host_allowed(bool allow)
 		return;
 
 	otg_host_allowed = allow;
-	if (!allow && mtk_musb && mtk_musb->is_host)
-		mt_usb_host_disconnect(0);
+	if (!allow) {
+		if (mtk_musb && mtk_musb->is_host)
+			mt_usb_host_disconnect(0);
+		return;
+	}
+
+	/*
+	 * KG8: the user can enable OTG after the adapter is already
+	 * plugged.  While host mode was disabled the IDDIG edge was
+	 * consumed and ignored, so no new interrupt will arrive.  If an
+	 * OTG insert is pending (or the ID pin still reports host),
+	 * re-run the connect work now.  Keep the IRQ disabled here so
+	 * the connect work re-arms it with a balanced enable.
+	 */
+	if (iddig_req_host || fake_otg_insert) {
+		fake_otg_insert = false;
+		if (iddig_eint_num > 0)
+			disable_irq_nosync(iddig_eint_num);
+		mt_usb_host_connect(0);
+	}
 }
 
 static struct musb_fifo_cfg fifo_cfg_host[] = {
@@ -343,8 +363,6 @@ module_param(sw_deboun_time, int, 0644);
 
 u32 typec_control;
 module_param(typec_control, int, 0644);
-static bool typec_req_host;
-static bool iddig_req_host;
 
 static void do_host_work(struct work_struct *data);
 static void issue_host_work(int ops, int delay, bool on_st)
