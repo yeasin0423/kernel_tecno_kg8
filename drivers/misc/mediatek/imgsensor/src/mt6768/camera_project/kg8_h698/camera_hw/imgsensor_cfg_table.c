@@ -994,9 +994,13 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 		},
 	},
  #endif
-#if defined(S5KGM1ST_MIPI_RAW)
+#if defined(S5KGM1ST_MIPI_RAW) || defined(S5KGM1STEXT2_MIPI_RAW)
 	{
+#if defined(S5KGM1STEXT2_MIPI_RAW)
+		SENSOR_DRVNAME_S5KGM1STEXT2_MIPI_RAW,
+#else
 		SENSOR_DRVNAME_S5KGM1ST_MIPI_RAW,
+#endif
 		{
 			{SensorMCLK, Vol_High, 0},
 			{DOVDD, Vol_1800, 0},

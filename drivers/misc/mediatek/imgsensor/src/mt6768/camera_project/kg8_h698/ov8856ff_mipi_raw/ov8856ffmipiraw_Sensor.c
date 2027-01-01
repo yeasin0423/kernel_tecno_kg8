@@ -37,6 +37,8 @@
 #include <linux/cdev.h>
 #include <linux/uaccess.h>
 #include <linux/fs.h>
+#include <linux/slab.h>
+#include <linux/string.h>
 /*#include <asm/atomic.h>*/
 
 #include "kd_camera_typedef.h"
@@ -590,7 +592,7 @@ kal_uint16 addr_data_pair_init_ov8856ff[] = {
 	0x3611, 0x58,
 	0x3612, 0x5c,
 	0x3613, 0xca,
-	0x3614, 0x60,
+	0x3614, 0x50,
 	0x3628, 0xff,
 	0x3629, 0xff,
 	0x362a, 0xff,
@@ -658,10 +660,11 @@ kal_uint16 addr_data_pair_init_ov8856ff[] = {
 	0x382b, 0x01,
 	0x3830, 0x06,
 	0x3836, 0x02,
+	0x3837, 0x10,
 	0x3862, 0x04,
 	0x3863, 0x08,
 	0x3cc0, 0x33,
-	0x3d85, 0x17,
+	0x3d85, 0x14,
 	0x3d8c, 0x73,
 	0x3d8d, 0xde,
 	0x4001, 0xe0,
@@ -1133,6 +1136,184 @@ static kal_uint32 get_imgsensor_id(UINT32 *sensor_id)
 	return ERROR_NONE;
 }
 
+/*
+ * OTP (module calibration data), ported from the stock KG8 ov8856ff driver.
+ *
+ * The OTP buffer is loaded from 0x7010..0x720D:
+ *   0x7010  AWB block flag: 0xC0 == 0x40 -> data at 0x7011
+ *                           0x30 == 0x10 -> data at 0x701E
+ *   0x7011  module info + AWB ratios, 12 bytes, checksum at +12
+ *   0x702B  LSC block flag: 0xC0 == 0x40 -> data at 0x702C
+ *                           0x30 == 0x10 -> data at 0x711D
+ *   0x702C  LSC table, 240 bytes, checksum at +240
+ *
+ * Without this the sensor keeps its power-on shading table and fixed AWB
+ * gains, which is why the front camera looked worse than on the stock kernel.
+ */
+struct otp_struct {
+	kal_uint32 flag;
+	kal_uint32 module_integrator_id;
+	kal_uint32 lens_id;
+	kal_uint32 production_year;
+	kal_uint32 production_month;
+	kal_uint32 production_day;
+	kal_uint32 vcm_id;
+	kal_uint32 rg_ratio;
+	kal_uint32 bg_ratio;
+	kal_uint32 golden_rg_ratio;
+	kal_uint32 golden_bg_ratio;
+	kal_uint32 awb_cal[12];
+	kal_uint32 lsc[240];
+	kal_uint32 lsc_checksum;
+};
+
+static int read_otp(struct otp_struct *otp_ptr)
+{
+	kal_uint32 val, flag, base, base2, sum;
+	int i;
+
+	/* enable OTP access */
+	val = read_cmos_sensor(0x0150);
+	write_cmos_sensor(0x0150, val & ~0x08);
+
+	/* load OTP 0x7010..0x720D into the sensor buffer */
+	write_cmos_sensor(0x3D84, 0xC0);
+	write_cmos_sensor(0x3D88, 0x70);
+	write_cmos_sensor(0x3D89, 0x10);
+	write_cmos_sensor(0x3D8A, 0x72);
+	write_cmos_sensor(0x3D8B, 0x0D);
+	write_cmos_sensor(0x3D81, 0x01);
+	mdelay(10);
+
+	/* ---- module info + AWB ---- */
+	flag = read_cmos_sensor(0x7010);
+	if ((flag & 0xC0) == 0x40)
+		base = 0x7011;
+	else if ((flag & 0x30) == 0x10)
+		base = 0x701E;
+	else
+		base = 0;
+
+	if (base == 0) {
+		otp_ptr->flag = 0;
+		otp_ptr->module_integrator_id = 0;
+		otp_ptr->lens_id = 0;
+		otp_ptr->production_year = 0;
+		otp_ptr->production_month = 0;
+		otp_ptr->production_day = 0;
+		otp_ptr->vcm_id = 0;
+		otp_ptr->rg_ratio = 0;
+		otp_ptr->bg_ratio = 0;
+	} else {
+		otp_ptr->flag = 0x150;
+		otp_ptr->module_integrator_id = read_cmos_sensor(base + 0);
+		otp_ptr->lens_id = read_cmos_sensor(base + 1);
+		otp_ptr->production_year = read_cmos_sensor(base + 2);
+		otp_ptr->production_month = read_cmos_sensor(base + 3);
+		otp_ptr->production_day = read_cmos_sensor(base + 4);
+		otp_ptr->vcm_id = read_cmos_sensor(base + 8);
+		val = read_cmos_sensor(base + 6);
+		otp_ptr->rg_ratio = ((val >> 6) & 0x03) |
+				    (read_cmos_sensor(base + 7) << 2);
+		otp_ptr->bg_ratio = ((val >> 4) & 0x03) |
+				    (read_cmos_sensor(base + 11) << 2);
+		otp_ptr->golden_rg_ratio = 295;
+		otp_ptr->golden_bg_ratio = 366;
+
+		sum = 0;
+		for (i = 0; i < 12; i++) {
+			otp_ptr->awb_cal[i] = read_cmos_sensor(base + i);
+			sum += otp_ptr->awb_cal[i];
+		}
+		if ((sum % 255) + 1 == read_cmos_sensor(base + 12))
+			otp_ptr->flag |= 0x10;
+	}
+
+	/* ---- LSC ---- */
+	flag = read_cmos_sensor(0x702B);
+	if ((flag & 0xC0) == 0x40)
+		base2 = 0x702C;
+	else if ((flag & 0x30) == 0x10)
+		base2 = 0x711D;
+	else
+		base2 = 0;
+
+	if (base2 != 0) {
+		sum = 0;
+		for (i = 0; i < 240; i++) {
+			otp_ptr->lsc[i] = read_cmos_sensor(base2 + i);
+			sum += otp_ptr->lsc[i];
+		}
+		otp_ptr->lsc_checksum = read_cmos_sensor(base2 + 240);
+		if ((sum % 255) + 1 == otp_ptr->lsc_checksum) {
+			otp_ptr->flag |= 0x10;
+		} else {
+			memset(otp_ptr->lsc, 0, sizeof(otp_ptr->lsc));
+			for (i = 0; i < 510; i++)
+				write_cmos_sensor(0x7010 + i, 0);
+		}
+	} else {
+		memset(otp_ptr->lsc, 0, sizeof(otp_ptr->lsc));
+		for (i = 0; i < 510; i++)
+			write_cmos_sensor(0x7010 + i, 0);
+	}
+
+	/* disable OTP access again */
+	val = read_cmos_sensor(0x0150);
+	write_cmos_sensor(0x0150, val | 0x08);
+
+	return otp_ptr->flag;
+}
+
+static int apply_otp(struct otp_struct *otp_ptr)
+{
+	kal_uint32 r_gain, g_gain, b_gain, min_gain, val;
+	int i;
+
+	if (otp_ptr->flag & 0x40) {
+		r_gain = otp_ptr->golden_rg_ratio * 1000 / otp_ptr->rg_ratio;
+		b_gain = otp_ptr->golden_bg_ratio * 1000 / otp_ptr->bg_ratio;
+		min_gain = (r_gain < b_gain) ? r_gain : b_gain;
+		if (r_gain >= 1000 && b_gain >= 1000)
+			min_gain = 1000;
+
+		r_gain = (r_gain << 10) / min_gain;
+		g_gain = 1024000 / min_gain;
+		b_gain = (b_gain << 10) / min_gain;
+
+		if (r_gain >= 1025) {
+			write_cmos_sensor(0x5019, (r_gain >> 8) & 0xFF);
+			write_cmos_sensor(0x501A, r_gain & 0xFF);
+		}
+		if (g_gain >= 1025) {
+			write_cmos_sensor(0x501B, (g_gain >> 8) & 0xFF);
+			write_cmos_sensor(0x501C, g_gain & 0xFF);
+		}
+		if (b_gain >= 1025) {
+			write_cmos_sensor(0x501D, (b_gain >> 8) & 0xFF);
+			write_cmos_sensor(0x501E, b_gain & 0xFF);
+		}
+		write_cmos_sensor(0x59F0, 0x80);
+		write_cmos_sensor(0x59F1, 0x40);
+		write_cmos_sensor(0x59F2, 0x40);
+		write_cmos_sensor(0x59F3, 0x18);
+		write_cmos_sensor(0x59F4, 0x32);
+		write_cmos_sensor(0x59F5, 0x02);
+		write_cmos_sensor(0x59F6, 0x7C);
+		write_cmos_sensor(0x59F7, 0x01);
+		write_cmos_sensor(0x59F8, 0x3D);
+	}
+
+	if (otp_ptr->flag & 0x10) {
+		val = read_cmos_sensor(0x5000);
+		write_cmos_sensor(0x5000, val | 0x20);
+		for (i = 0; i < 240; i++)
+			write_cmos_sensor(0x5900 + i, otp_ptr->lsc[i] & 0xFF);
+	}
+
+	return 0;
+}
+
 /*************************************************************************
 * FUNCTION
 *	open
@@ -1182,14 +1363,22 @@ static kal_uint32 open(void)
 	/* initail sequence write in  */
 	sensor_init();
 	mdelay(10);
-	#ifdef OV8856FFR1AOTP
-	/*	LOG_INF("Apply the sensor OTP\n");
-	 *	struct otp_struct *otp_ptr = (struct otp_struct *)kzalloc(sizeof(struct otp_struct), GFP_KERNEL);
-	 *	read_otp(otp_ptr);
-	 *	apply_otp(otp_ptr);
-	 *	kfree(otp_ptr);
-	 */
-	#endif
+	set_mirror_flip(imgsensor.mirror);
+	{
+		struct otp_struct *otp_ptr;
+
+		otp_ptr = kzalloc(sizeof(struct otp_struct), GFP_KERNEL);
+		if (otp_ptr) {
+			LOG_INF("Apply the sensor OTP\n");
+			write_cmos_sensor(0x0100, 0x01);
+			mdelay(10);
+			read_otp(otp_ptr);
+			apply_otp(otp_ptr);
+			write_cmos_sensor(0x0100, 0x00);
+			mdelay(10);
+			kfree(otp_ptr);
+		}
+	}
 	spin_lock(&imgsensor_drv_lock);
 
 	imgsensor.autoflicker_en = KAL_FALSE;
