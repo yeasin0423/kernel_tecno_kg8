@@ -35,6 +35,7 @@
 #ifdef OPLUS_FEATURE_CHG_BASIC
 #include <linux/power_supply.h>
 #include <soc/oplus/system/oppo_project.h>
+#include "mtk_devinfo.h"
 extern unsigned int is_project(int project );
 extern void oplus_chg_set_otg_online(bool online);
 #endif /* OPLUS_FEATURE_CHG_BASIC */
@@ -624,14 +625,23 @@ static void do_host_work(struct work_struct *data)
 	    work->ops == CONNECTION_OPS_CONN) {
 		int val = 0, ret;
 		int mv;
+		u32 devinfo = get_devinfo_with_index(0x6a);
 
 		ret = iio_read_channel_processed(otg_iddig_iio, &val);
 		if (ret < 0) {
 			DBG(0, "iio_read failed %d\n", ret);
 		} else {
 			mv = (val * 1500) >> 12;
-			DBG(0, "ret = %d\n", mv);
-			if (mv < 180 || mv >= 401) {
+			DBG(0, "ret = %d (val=%d devinfo6a=0x%x)\n",
+			    mv, val, devinfo);
+			/*
+			 * KG8 fake-typec OTG detection: IDDIG only fires for
+			 * an OTG adapter, never for a charger or PC cable.
+			 * The measured AUX_IN4 voltage on this board is about
+			 * 500-520 mV, outside the stock 180..400 mV window, so
+			 * accept up to 800 mV while keeping the lower bound.
+			 */
+			if (mv < 180 || mv >= 801) {
 				fake_otg_insert = true;
 				irq_set_irq_type(iddig_eint_num,
 						 IRQF_TRIGGER_HIGH);

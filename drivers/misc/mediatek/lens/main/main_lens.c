@@ -114,6 +114,8 @@ static struct stAF_DrvList g_stAF_DrvList[MAX_NUM_OF_LENS] = {
 	 AK7377AF_Release, AK7377AF_GetFileName, NULL},
 	{1, AFDRV_FP5516AF, FP5516AF_SetI2Cclient, FP5516AF_Ioctl,
 	 FP5516AF_Release, FP5516AF_GetFileName, NULL},
+	{1, AFDRV_FP5516WE4AF, FP5516WE4AF_SetI2Cclient, FP5516WE4AF_Ioctl,
+	 FP5516WE4AF_Release, FP5516WE4AF_GetFileName, NULL},
 	{1, AFDRV_DW9718TAF_EVENC_S5KJN103, DW9718TAF_EVENC_S5KJN103_SetI2Cclient, DW9718TAF_EVENC_S5KJN103_Ioctl,
 	 DW9718TAF_EVENC_S5KJN103_Release, DW9718TAF_EVENC_S5KJN103_GetFileName, NULL},
 	 {1, AFDRV_B0954P65AF, B0954P65AF_SetI2Cclient, B0954P65AF_Ioctl,
@@ -196,6 +198,8 @@ static struct stAF_DrvList g_stAF_DrvList[MAX_NUM_OF_LENS] = {
 	 LC898122AF_Release, LC898122AF_GetFileName, NULL},
 	{1, AFDRV_WV511AAF, WV511AAF_SetI2Cclient, WV511AAF_Ioctl,
 	 WV511AAF_Release, WV511AAF_GetFileName, NULL},
+	{1, AFDRV_FP5516WE4AF, FP5516WE4AF_SetI2Cclient, FP5516WE4AF_Ioctl,
+	 FP5516WE4AF_Release, FP5516WE4AF_GetFileName, NULL},
 
 #endif
 };
@@ -355,267 +359,82 @@ void Oplus_Lens_PIDparam_update(struct stAF_MotorName* stMotorName)
 		}
 	}
 }
+static struct regulator *kg8_af_regulator_get(void)
+{
+	struct device_node *node = NULL;
+	struct device_node *saved;
+	struct regulator *reg = NULL;
+	static const struct {
+		const char *compatible;
+		const char *supply;
+	} candidates[] = {
+		{"mediatek,CAMERA_MAIN_AF", "vldo28"},
+		{"mediatek,camera_hw", "cam0_vcamaf"},
+		{"mediatek,camera_hw", "vcamaf"},
+		{"mediatek,camera_af_lens", "camaf_m1_pmic"},
+	};
+	int i;
+	char prop[64];
+
+	if (!lens_device)
+		return NULL;
+
+	for (i = 0; i < ARRAY_SIZE(candidates); i++) {
+		snprintf(prop, sizeof(prop), "%s-supply",
+			 candidates[i].supply);
+		node = of_find_compatible_node(NULL, NULL,
+					       candidates[i].compatible);
+		if (!node)
+			continue;
+		if (!of_find_property(node, prop, NULL)) {
+			of_node_put(node);
+			continue;
+		}
+		saved = lens_device->of_node;
+		lens_device->of_node = node;
+		reg = regulator_get(lens_device, candidates[i].supply);
+		lens_device->of_node = saved;
+		of_node_put(node);
+		if (IS_ERR(reg)) {
+			LOG_INF("regulator_get %s(%s) failed %ld\n",
+				candidates[i].supply,
+				candidates[i].compatible, PTR_ERR(reg));
+			reg = NULL;
+			continue;
+		}
+		LOG_INF("[Init] regulator_get %s (%s) %p\n",
+			candidates[i].supply, candidates[i].compatible, reg);
+		return reg;
+	}
+
+	LOG_INF("[Init] no AF regulator found in DT\n");
+	return NULL;
+}
+
 void AFRegulatorCtrl(int Stage)
 {
-    int Status = -1;
-#ifdef OPLUS_FEATURE_CAMERA_COMMON
-    #ifdef OPLUS_FEATURE_CAMERA_COMMON
-    /*wuhao@Camera.Driver 20211022 add for even af*/
-    if(is_project(20761) || is_project(20762) || is_project(20764) || is_project(20766) || is_project(20767)) {
-        Other_AFRegulatorCtrl(Stage);
-        return;
-    }
-    if(is_project(20682)){
-        Other_AFRegulatorCtrl(Stage);
-        return;
-    }
-    if (is_project(0x2167A) || is_project(0x2167B) || is_project(0x2167C) || is_project(0x2167D)) {
-        Other_AFRegulatorCtrl(Stage);
-        return;
-    }
-	if (is_project(0x216AF) || is_project(0x216B0) || is_project(0x216B1)){
-        Other_AFRegulatorCtrl(Stage);
-        return;
-    }
-#endif
-	if(is_project(0x2169E) || is_project(0x2169F) || is_project(0x216C9) || is_project(0x216CA)
-        || is_project(22603) || is_project(22604) || is_project(22609)) {
-            Other_AFRegulatorCtrl(Stage);
-            return;
-    }
+	int Status;
 
-	if (is_project(21711) || is_project(21712)) {
-		return;
-	}
-
-    if (is_project(19165)) {
-            return;
-    }
-
-	if(is_project(19131) || (is_project(19420)) || is_project(19132)) {
-            Other_AFRegulatorCtrl(Stage);
-            return;
-    }
-
-	if(is_project(20075) || is_project(20076)) {
-            Other_AFRegulatorCtrl(Stage);
-            return;
-    }
-	if(is_project(20609) || is_project(0x2060B) || is_project(0x2060A)
-    || is_project(0x206FF) || is_project(20796) || is_project(0x2070C) || is_project(20795) || is_project(21747) || is_project(21748)) {
-		// Other_AFRegulatorCtrl(Stage);
-		return;
-	}
-    if (is_project(20151) || is_project(20301) || is_project(20302) ) {
-            Other_AFRegulatorCtrl(Stage);
-            return;
-    }
-
-    if (is_project(20391) || is_project(20392)) {
-        Other_AFRegulatorCtrl(Stage);
-        return;
-    }
-    if (is_project(20001) || is_project(20002) || is_project(20003) || is_project(20200)
-        || is_project(20041) || is_project(20042) || is_project(20043)) {
-            Other_AFRegulatorCtrl(Stage);
-            return;
-    }
-    if (is_project(20095) || is_project(20610) || is_project(20611) || is_project(20613) || is_project(20680) || is_project(20686) ) {
-            return;
-    }
-    if (is_project(21101) || is_project(21102) || is_project(21235)
-        || is_project(21236) || is_project(21831)) {
-        return;
-    }
-	if (is_project(20015) || is_project(20016) || is_project(21037)
-		|| is_project(20108) || is_project(20109) || is_project(20307)
-		|| is_project(20730) || is_project(20731) || is_project(20732)) {
-		Other_AFRegulatorCtrl(Stage);
-		return;
-	}
-	if( is_project(21625) || is_project(0x216A0)
-        || is_project(0x216A1)) {
-		//Other_AFRegulatorCtrl(Stage);
-		return;
-	}
-
-
-    if(is_project(20631) || is_project(20630) || is_project(20633)) {
-            return;
-    }
-
-	if(is_project(21041) || is_project(21042)) {
-		//21041 21042 chang to control ldo in imgsensor
-		//Other_AFRegulatorCtrl(Stage);
-		LOG_INF("control ldo in imgsensor\n");
-		return;
-	}
-
-    if (is_project(0x2163B) || is_project(0x2163C) || is_project(21639) || is_project(0x2163D) || is_project(0x216CD) || is_project(0x216CE)
-        || is_project(22603) || is_project(22604) || is_project(22609)) {
-        return;
-    }
-    if(is_project(21690) || is_project(21691) || is_project(21692)) {
-            Other_AFRegulatorCtrl(Stage);
-            return;
-    }
-
-	if( is_project(0x210A0)) {
-		LOG_INF("control ldo in imgsensor\n");
-		//Other_AFRegulatorCtrl(Stage);
-		return;
-	}
-
-	if (is_project(20638) || is_project(20639) || is_project(0x206B7) ) {
-            return;
-    }
-	LOG_INF("AFIOC_S_SETPOWERCTRL Stage %d\n", Stage);
-	if (Stage == 0) {
-		LOG_INF("AFRegulatorCtrl(%d) init\n", Stage);
-	} else if (Stage == 1) {
-		if (g_regVCAMAFEn == 0) {
-			if (is_project(20615) || is_project(20817)
-                            || is_project(20827) || is_project(20831)
-                            || is_project(21881) || is_project(21882)
-                            || is_project(20662) || is_project(21609)
-                            || is_project(20619) || is_project(21651)) {
-				Status = fan53870_cam_ldo_set_voltage(6, 2800);
-			} else if (is_project(21061)) {
-				Status = fan53870_cam_ldo_set_voltage(6, 2900);
-				LOG_INF("AFRegulator power on status is %d\n", Status);
-			} else if (is_project(20601) || is_project(20602) || is_project(20660)) {
-				pmic_ldo_get_type();
-				Status = pmic_ldo_set_voltage_mv(6, 2800);
-			} else if(is_project(21015) || is_project(21217)
-				|| is_project(21016) || is_project(21218)) {
-				LOG_INF("AFRegulator power on nothing\n");
-			} else if (is_project(21127) || is_project(21305)) {
-				LOG_INF("AFRegulator power on nothing\n");
-			} else {
-				pmic_ldo_get_type();
-				Status = pmic_ldo_set_voltage_mv(7, 2800);
-			}
-			if (Status < 0) {
-				LOG_INF("pmic_camaf set 2800 fail\n");
-			} else {
-				LOG_INF("pmic_camaf set %d\n", Status);
-				g_regVCAMAFEn = 1;
-				usleep_range(20000, 20500);
-			}
-		} else {
-			LOG_INF("pmic_camaf already set!\n");
-		}
-	} else {
-		if (g_regVCAMAFEn == 1) {
-			if (is_project(20615) || is_project(20817) || is_project(21061)
-                            || is_project(20827) || is_project(20831)
-                            || is_project(21881) || is_project(21882)
-                            || is_project(20619) || is_project(21651)
-                            || is_project(20662) || is_project(21609)) {
-				Status = fan53870_cam_ldo_disable(6);
-			} else if (is_project(20601) || is_project(20602) || is_project(20660)){
-				pmic_ldo_get_type();
-				Status = pmic_ldo_set_disable(6);
-			} else if(is_project(21015) || is_project(21217)
-				|| is_project(21016) || is_project(21218)) {
-				LOG_INF("AFRegulator power off nothing\n");
-			} else if (is_project(21127) || is_project(21305)) {
-				Status = fan53870_cam_ldo_disable(7);
-			} else {
-                                pmic_ldo_get_type();
-				Status = pmic_ldo_set_disable(7);
-			}
-			if (Status < 0) {
-				LOG_INF("Camera Power disable error\n");
-			} else {
-				g_regVCAMAFEn = 0;
-			}
-		} else {
-			LOG_INF("Camera Power already disable\n");
-		}
-	}
-#else
-	LOG_INF("AFIOC_S_SETPOWERCTRL regulator_put %p\n", regVCAMAF);
+	LOG_INF("AFIOC_S_SETPOWERCTRL Stage %d reg %p\n", Stage, regVCAMAF);
 
 	if (Stage == 0) {
-		if (regVCAMAF == NULL) {
-			struct device_node *node, *kd_node;
-
-			/* check if customer camera node defined */
-			node = of_find_compatible_node(
-				NULL, NULL, "mediatek,CAMERA_MAIN_AF");
-
-			if (node) {
-				kd_node = lens_device->of_node;
-				lens_device->of_node = node;
-
-				#if defined(CONFIG_MACH_MT6765)
-				regVCAMAF =
-					regulator_get(lens_device, "vldo28");
-				#elif defined(CONFIG_MACH_MT6768)
-				regVCAMAF =
-					regulator_get(lens_device, "vldo28");
-				#elif defined(CONFIG_MACH_MT6771)
-				regVCAMAF =
-					regulator_get(lens_device, "vldo28");
-				#elif defined(CONFIG_MACH_MT6853)
-				if (strncmp(CONFIG_ARCH_MTK_PROJECT,
-					"k6853v1_64_6360_alpha", 20) == 0) {
-					regVCAMAF =
-					regulator_get(lens_device, "vmch");
-				} else {
-					regVCAMAF =
-					regulator_get(lens_device, "vcamio");
-				}
-				#elif defined(CONFIG_MACH_MT6873)
-				if (strncmp(CONFIG_ARCH_MTK_PROJECT,
-					"k6873v1_64_alpha", 16) == 0) {
-					regVCAMAF =
-					regulator_get(lens_device, "vmch");
-				} else {
-					regVCAMAF =
-					regulator_get(lens_device, "vcamio");
-				}
-				#elif defined(CONFIG_MACH_MT6877) || defined(CONFIG_MACH_MT6781)
-				regVCAMAF =
-					regulator_get(lens_device, "rt5133-ldo3");
-				#elif defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6893)
-				if (strncmp(CONFIG_ARCH_MTK_PROJECT,
-					"k6885v1_64_alpha", 16) == 0) {
-					regVCAMAF =
-					regulator_get(lens_device, "vmc");
-				} else {
-					regVCAMAF =
-					regulator_get(lens_device, "vcamio");
-				}
-				#else
-				regVCAMAF =
-					regulator_get(lens_device, "vcamaf");
-				#endif
-
-				LOG_INF("[Init] regulator_get %p\n", regVCAMAF);
-
-				lens_device->of_node = kd_node;
-			}
-		}
+		if (regVCAMAF == NULL)
+			regVCAMAF = kg8_af_regulator_get();
 	} else if (Stage == 1) {
 		if (regVCAMAF != NULL && g_regVCAMAFEn == 0) {
-			int Status = regulator_is_enabled(regVCAMAF);
+			Status = regulator_is_enabled(regVCAMAF);
 
 			LOG_INF("regulator_is_enabled %d\n", Status);
 
 			if (!Status) {
-				Status = regulator_set_voltage(
-					regVCAMAF, 2800000, 2800000);
-
+				Status = regulator_set_voltage(regVCAMAF,
+							       2800000, 2800000);
 				LOG_INF("regulator_set_voltage %d\n", Status);
-
 				if (Status != 0)
 					LOG_INF("regulator_set_voltage fail\n");
 
 				Status = regulator_enable(regVCAMAF);
 				LOG_INF("regulator_enable %d\n", Status);
-
 				if (Status != 0)
 					LOG_INF("regulator_enable fail\n");
 
@@ -627,26 +446,22 @@ void AFRegulatorCtrl(int Stage)
 		}
 	} else {
 		if (regVCAMAF != NULL && g_regVCAMAFEn == 1) {
-			int Status = regulator_is_enabled(regVCAMAF);
+			Status = regulator_is_enabled(regVCAMAF);
 
 			LOG_INF("regulator_is_enabled %d\n", Status);
 
 			if (Status) {
 				LOG_INF("Camera Power enable\n");
-
 				Status = regulator_disable(regVCAMAF);
 				LOG_INF("regulator_disable %d\n", Status);
 				if (Status != 0)
 					LOG_INF("Fail to regulator_disable\n");
 			}
-			/* regulator_put(regVCAMAF); */
 			LOG_INF("AFIOC_S_SETPOWERCTRL regulator_put %p\n",
 				regVCAMAF);
-			/* regVCAMAF = NULL; */
 			g_regVCAMAFEn = 0;
 		}
 	}
-#endif
 }
 #endif
 
@@ -889,6 +704,7 @@ static long AF_SetMotorName(__user struct stAF_MotorName *pstMotorName)
 		LOG_INF("copy to user failed when getting motor information\n");
 
 	stMotorName.uMotorName[sizeof(stMotorName.uMotorName) - 1] = '\0';
+	LOG_INF("requested Motor Name : %s\n", stMotorName.uMotorName);
 
 	for (i = 0; i < MAX_NUM_OF_LENS; i++) {
 		if (g_stAF_DrvList[i].uEnable != 1)

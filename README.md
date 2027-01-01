@@ -270,7 +270,43 @@ items below.
 | 36 | `f90947b05` | yes | Fuelgauge daemon ABI translation added (no daemon version/size errors, `CYCLE_COUNT=933`), but **battery percentage still inaccurate on device** — needs more testing/logs, deferred. Brightness, flashlight, camera, fingerprint still fine. Charging stuck at USB SDP 500 mA. |
 | 37 | `cbd39f304` | yes | Revert MTK BPF array-map bounds check (GSI networking); RT9471 charger + BC1.2 charger-type detection built. **Fast charging still does not work on device** — deferred, needs more testing/logs; HL7138 divider charger still missing. Battery percentage still inaccurate. |
 | 38 | `9e62fe72b` | yes | **Speaker audio fixed** (AW PA on `tran_audio,audio` node: `pa_type_gpio = 405` value 1, `extamp_gpio = 476`, `tran_ext_amp_switch+++ ON/OFF` on playback); video plays with sound, Bluetooth earbuds connect and A2DP audio works. Battery percentage and fast charging still deferred. |
-| 39 | `a2faf0117` | pending | USB OTG host mode: always register `otg_iddig` driver, set `vbus_control = 1`, parse `fake_typec_otg_detect` + `AUX_IN4_CHG` IIO channel, validate OTG insert (180..400 mV) in `do_host_work()` before enabling MUSB host mode + RT9471 OTG boost. Battery percentage and fast charging still deferred. |
+| 39 | `a2faf0117` | yes | USB OTG host mode: always register `otg_iddig` driver, set `vbus_control = 1`, parse `fake_typec_otg_detect` + `AUX_IN4_CHG` IIO channel, validate OTG insert (180..400 mV) in `do_host_work()` before enabling MUSB host mode + RT9471 OTG boost. OTG adapter triggers IDDIG but reads ~510 mV, rejected by 180..400 mV window. Battery percentage and fast charging still deferred. |
+| 40 | pending | pending | Camera AF: replace OPLUS PMIC LDO path with stock regulator control (vldo28/cam0_vcamaf/camaf_m1_pmic) and add stock `FP5516WE4AF` motor driver. USB OTG: widen IDDIG acceptance to 180..800 mV and log ADC/devinfo; improved log collector. Battery percentage and fast charging still deferred. |
+
+### Build 40: camera AF (FP5516WE4AF + vldo28) and OTG detection diagnostics
+
+Build 40 fixes camera auto-focus / portrait mode and improves USB OTG
+detection:
+
+- **AF power**: the lens driver force-defined `OPLUS_FEATURE_CAMERA_COMMON`,
+  so `AFRegulatorCtrl()` took the OPLUS `pmic_ldo_set_voltage_mv(7, 2800)`
+  path and failed on KG8 (no fan53870/wl2868). It now uses the stock regulator
+  logic, resolving the VCM rail from DT (`camera_hw` `cam0_vcamaf`/`vcamaf`,
+  `camera_af_lens` `camaf_m1_pmic` or `CAMERA_MAIN_AF` `vldo28`) and
+  enabling it at 2.8 V.
+- **AF motor driver**: the stock KG8 kernel ships `FP5516WE4AF` (not
+  `FP5516AF`). The HAL-requested motor name therefore never matched the OPLUS
+  list and `AF_SetMotorName()` left `g_pstAF_CurDrv` NULL, disabling focus,
+  manual focus and portrait mode. Added `FP5516WE4AF` (ported from stock
+  vmlinux: init sequence `02/01, 02/00, 02/02, 06/40, 07/60`, register
+  0x03/0x04 position read, 3-byte position write, mid-stroke park on release,
+  folder name `fp5516we4af`) and registered it in `g_stAF_DrvList`. The
+  requested motor name is now logged (`requested Motor Name : ...`).
+- **USB OTG**: the run39 test showed the IDDIG interrupt firing only for the
+  OTG adapter, but `AUX_IN4_CHG` read ~506-510 mV on this board, outside the
+  stock 180..400 mV window, so host mode was rejected. The acceptance window
+  is widened to 180..800 mV and the raw/calibrated ADC value plus
+  `devinfo[0x6a]` are logged (`ret = <mV> (val=<adc> devinfo6a=0x...)`).
+- Log collector now snapshots `dmesg`/`logcat` on-device before the OTG step
+  and waits for adb to return, so host-mode adb disconnect no longer loses
+  logs; it also dumps `chosen/atag,devinfo` and IIO auxadc channels.
+
+Expected on device:
+- Camera: `MAINAF [AF_Open] ... regulator_get ...`, `Motor Name : FP5516WE4AF`,
+  `TargetPosition = ...` on focus; `afAvailableModes` in `dumpsys` should list
+  focus modes instead of only OFF.
+- OTG: `do_host_work ... ret = <mV> (val=... devinfo6a=...)`,
+  `work start, is_host=0, host_on=1`, `rt9471_enable_otg en = 1`.
 
 ## Credits / license
 

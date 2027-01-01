@@ -25,6 +25,7 @@ subdir-ccflags-y += -I$(MTK_CUSTOM_PATH)/lens/main/inc
 subdir-ccflags-y += -I$(MTK_CUSTOM_PATH)/lens/main/common/dw9718taf
 subdir-ccflags-y += -I$(MTK_CUSTOM_PATH)/lens/main/common/lc898217af
 subdir-ccflags-y += -I$(MTK_CUSTOM_PATH)/lens/main/common/fp5516af
+subdir-ccflags-y += -I$(MTK_CUSTOM_PATH)/lens/main/common/fp5516we4af
 subdir-ccflags-y += -I$(MTK_CUSTOM_PATH)/lens/main/common/lc898122af
 subdir-ccflags-y += -I$(MTK_CUSTOM_PATH)/lens/main/common/dw9800waf
 subdir-ccflags-y += -I$(MTK_CUSTOM_PATH)/lens/main/common/dw9800af
@@ -41,6 +42,7 @@ ifeq ($(CONFIG_MTK_LENS_USE_MODULE), y)
 
 MAIN_CFILES += main_lens.c
 MAIN_CFILES  += common/fp5516af/FP5516AF.c
+MAIN_CFILES  += common/fp5516we4af/FP5516WE4AF.c
 MAIN_CFILES  += common/dw9718taf/DW9718TAF.c
 MAIN_CFILES  += common/dw9800af/DW9800AF.c
 MAIN_CFILES  += common/b0954p65af/B0954P65AF.c
@@ -81,6 +83,7 @@ MAIN_CFILES  += common/ad5820af/AD5820AF.c
 MAIN_CFILES  += common/wv511aaf/WV511AAF.c
 MAIN_CFILES  += common/ak7371af/AK7371AF.c
 MAIN_CFILES  += common/fp5516af/FP5516AF.c
+MAIN_CFILES  += common/fp5516we4af/FP5516WE4AF.c
 MAIN_CFILES  += common/ak7377af/AK7377AF.c
 #ifdef OPLUS_FEATURE_CAMERA_COMMON
 MAIN_CFILES  += common/ak7375caf/AK7375CAF.c
@@ -105,6 +108,7 @@ else
 
 obj-y  += main_lens.o
 obj-y  += common/fp5516af/
+obj-y  += common/fp5516we4af/
 obj-y  += common/fp5510e2af/
 obj-y  += common/bu6424af/
 obj-y  += common/bu6429af/
@@ -138,9 +142,11 @@ obj-y  += common/gt9772af/
 obj-y  += common/gt9778af/
 obj-y  += common/ak7377af/
 obj-y  += common/fp5516af/
+obj-y  += common/fp5516we4af/
 #ifdef OPLUS_FEATURE_CAMERA_COMMON
 obj-y  += common/ak7375caf/
 obj-y  += common/fp5516af/
+obj-y  += common/fp5516we4af/
 obj-y  += common/ak7314af/
 #endif
 obj-y  += common/gt9768af/

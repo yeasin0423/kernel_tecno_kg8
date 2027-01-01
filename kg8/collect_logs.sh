@@ -61,6 +61,9 @@ sh_cmd otg_dt.txt "for f in /sys/firmware/devicetree/base/otg_iddig/*; do echo =
 sh_cmd otg_params.txt "for f in /sys/module/musb_hdrc/parameters/* /sys/module/usb20/parameters/*; do echo == \$f; cat \$f 2>/dev/null; done"
 sh_cmd otg_uevent.txt "uevent"
 sh_cmd dmesg_before_otg.txt "dmesg"
+sh_cmd auxadc_devinfo.txt "echo == chosen/atag,devinfo; ls -l /proc/device-tree/chosen/ 2>&1; for f in /proc/device-tree/chosen/*; do echo == \$f; od -An -tx1 \$f 2>/dev/null | head -4; done; echo == iio; for d in /sys/bus/iio/devices/iio:device*; do echo == \$d; cat \$d/name 2>/dev/null; for f in \$d/in_voltage*_raw \$d/in_voltage*_input; do echo -- \$f; cat \$f 2>/dev/null; done; done; echo == auxadc_proc; cat /proc/mt-auxadc/dump_auxadc_status 2>/dev/null"
+# Save a device-side snapshot so OTG (host mode drops adb) cannot lose logs.
+adb shell "su -c 'dmesg > /data/local/tmp/kg8_dmesg_before.txt; logcat -b all -d -v threadtime > /data/local/tmp/kg8_logcat_before.txt'" >/dev/null 2>&1 || true
 
 echo
 echo "=============================================================="
@@ -70,7 +73,13 @@ echo " Press Enter when done (or wait 20 s to skip)."
 echo "=============================================================="
 read -r -t 20 _ || true
 
+# Wait for adb to come back after the OTG host session (it may have dropped)
+adb wait-for-device
+sleep 1
 sh_cmd dmesg_after_otg.txt "dmesg"
+sh_cmd dmesg_dev_before.txt "cat /data/local/tmp/kg8_dmesg_before.txt"
+sh_cmd logcat_dev_before.txt "cat /data/local/tmp/kg8_logcat_before.txt"
+sh_cmd auxadc_after_otg.txt "for d in /sys/bus/iio/devices/iio:device*; do echo == \$d; cat \$d/name 2>/dev/null; for f in \$d/in_voltage*_raw \$d/in_voltage*_input; do echo -- \$f; cat \$f 2>/dev/null; done; done"
 sh_cmd otg_dual_role_after.txt "for f in /sys/class/dual_role_usb/*/*; do echo == \$f; cat \$f 2>/dev/null; done"
 sh_cmd otg_switch_after.txt "for f in /sys/class/switch/*/*; do echo == \$f; cat \$f 2>/dev/null; done"
 sh_cmd otg_usb_devices.txt "ls -l /sys/bus/usb/devices; for d in /sys/bus/usb/devices/*/; do echo == \$d; cat \$d/idVendor \$d/idProduct \$d/product 2>/dev/null; done"
