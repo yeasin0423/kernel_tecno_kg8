@@ -126,9 +126,9 @@ otherwise.
 
 ### Not working / open
 
-- [ ] Camera VCM click on mode / camera switch — lens is now parked at
-      infinity in small steps when the camera closes (build 49, pending device
-      test)
+- [ ] Camera VCM click on mode / camera switch — build 50 matches stock: the
+      AF rail stays on and the lens is not moved at all on open/close
+      (pending device test)
 - [ ] Battery percentage / cycle count — still inaccurate on device; deferred
 - [ ] AC / fast charging — still does not work on device; deferred
 - [ ] Wired headset detection / FM radio — not verified yet
@@ -597,6 +597,28 @@ Build 49 changes (`DW9800WAF.c`):
 - the next session's open-time `MOVETO 0` then matches the current position and
   is a no-op, so nothing moves when switching modes or cameras;
 - new dmesg line `DW9800WAF parked lens at 0` once per camera close.
+
+### Build 50: no lens movement on camera open/close (stock behaviour), stock version string
+
+Run 49 logs: the park ramp worked (`DW9800WAF parked lens at 0`, 69 ms) and the
+click became quieter, but the next open still read `hw_pos=35/56` and the HAL's
+`MOVETO 0` wrote 0 in one step, leaving a residual tick.
+
+Stock does not move the lens at all between sessions: its `AFRegulatorCtrl`
+for this project ends up on a dummy regulator (no `MAINAF`/vldo28 supply in
+the KG8 DTB), so the AF rail is never cut, and the broken position readback
+makes the HAL's open-time `MOVETO 0` a no-op.  The lens simply stays where the
+last session left it.
+
+Build 50 changes:
+- `DW9800WAF.c`: removed the release-time park ramp; on `AF_Open` the driver
+  keeps the rail on, does not re-run `initdrv()`, logs the real hardware
+  position (`DW9800WAF reopen: target=0 hw_pos=... need_init=...`) and reports
+  the current position as 0, so the HAL's first `MOVETO 0` is a no-op and the
+  lens does not move at all on mode / camera switch.
+- kernel version string back to stock: `CONFIG_LOCALVERSION` is again
+  `"-g911263112f80-dirty"` (`uname -r` -> `4.14.186-g911263112f80-dirty`,
+  matching the stock kernel).
 
 ## Credits / license
 

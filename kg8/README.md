@@ -36,7 +36,7 @@ Derived from the stock config (IKCONFIG, 4279 options) with these changes:
 
 | Change | Why |
 |---|---|
-| `CONFIG_LOCALVERSION="-yeasin0423"` | identifies our builds (stock reports `4.14.186-g911263112f80-dirty`). Only 3 `=m` options exist in the config and no vendor `.ko` modules ship on the device, so matching stock vermagic is not needed |
+| `CONFIG_LOCALVERSION="-g911263112f80-dirty"` | keeps vermagic identical to stock so vendor `.ko` modules have a chance to load |
 | `# CONFIG_LOCALVERSION_AUTO is not set` | otherwise git SHA is appended to the version |
 | `CONFIG_CUSTOM_KERNEL_LCM="nt36672c_fhdp_dsi_vdo_hx_sharp_kg8 nt36672c_fhdp_dsi_vdo_tm_tm_kg8"` | the two KG8 panels, reconstructed from the stock kernel image (see below) |
 | `CONFIG_CUSTOM_KERNEL_IMGSENSOR=""` | none of the KG8 sensor drivers are in this tree yet |

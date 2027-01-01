@@ -3,10 +3,8 @@
 #
 # Extracted from the stock boot.img (Android 11, build KG8-H698CDEFGH-R-GL,
 # 4.14.186-g911263112f80-dirty, clang r383902) and adjusted for this tree:
-#   - LOCALVERSION is set to -yeasin0423 so builds are easy to identify
-#     (stock is 4.14.186-g911263112f80-dirty).  Only 3 =m entries exist in this
-#     config (tcp congestion, bridge netfilter) and the device ships no vendor
-#     .ko modules, so vermagic no longer needs to match stock.
+#   - LOCALVERSION matches stock vermagic so vendor modules keep the same
+#     version string
 #   - CUSTOM_KERNEL_LCM lists the two KG8 panels (nt36672c_fhdp_dsi_vdo_hx_sharp_kg8
 #     and nt36672c_fhdp_dsi_vdo_tm_tm_kg8), reconstructed from the stock kernel image
 #   - camera sensor list disabled (drivers not in this tree yet)
@@ -5312,7 +5310,7 @@ CONFIG_SG_POOL=y
 CONFIG_ARCH_HAS_SG_CHAIN=y
 CONFIG_SBITMAP=y
 # CONFIG_STRING_SELFTEST is not set
-CONFIG_LOCALVERSION="-yeasin0423"
+CONFIG_LOCALVERSION="-g911263112f80-dirty"
 # CONFIG_LOCALVERSION_AUTO is not set
 CONFIG_CUSTOM_KERNEL_LCM="nt36672c_fhdp_dsi_vdo_hx_sharp_kg8 nt36672c_fhdp_dsi_vdo_tm_tm_kg8"
 CONFIG_CUSTOM_KERNEL_IMGSENSOR="s5kgm1st_mipi_raw s5kgm1stext2_mipi_raw gc08a3_mipi_raw ov8856ff_mipi_raw gc02m1b_mipi_raw ov02b1b_mipi_raw gc6153_serial_yuv"

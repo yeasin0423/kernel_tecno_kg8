@@ -183,27 +183,34 @@ static inline int moveAF(unsigned long a_u4Position)
 	}
 
 	if (*g_pAF_Opened == 1) {
-		unsigned short InitPos = 0;
+		unsigned short hw_pos = 0;
 		bool need_init = (!g_vcm_initialized) ||
 			(g_vcm_rail_off_count != g_kg8_af_rail_off_count);
 
 		if (need_init) {
 			initdrv();
-			if (s4DW9800WAF_ReadReg(&InitPos) != 0)
-				InitPos = 0;
 			g_vcm_initialized = true;
 			g_vcm_rail_off_count = g_kg8_af_rail_off_count;
-		} else if (s4DW9800WAF_ReadReg(&InitPos) != 0 ||
-			   InitPos > g_u4AF_MACRO) {
-			/* keep the cached position if readback fails */
-			InitPos = (unsigned short)g_u4CurrPosition;
 		}
 
-		pr_info("DW9800WAF reopen: target=%lu pos=%u need_init=%d\n",
-			a_u4Position, InitPos, need_init);
+		/*
+		 * KG8: the vendor camera HAL always starts a session with
+		 * MOVETO 0 (infinity).  Keep the rail powered (the VCM holds
+		 * its position across sessions, like stock) and report the
+		 * current position as 0 so that first move is a no-op: moving
+		 * the lens from its last focus position to 0 in one DAC step
+		 * slams it into the stop, which is the click heard on every
+		 * mode / camera switch.  The real hardware position is only
+		 * logged for diagnostics.
+		 */
+		if (s4DW9800WAF_ReadReg(&hw_pos) != 0)
+			hw_pos = 0xFFFF;
+
+		pr_info("DW9800WAF reopen: target=%lu hw_pos=%u need_init=%d\n",
+			a_u4Position, hw_pos, need_init);
 
 		spin_lock(g_pAF_SpinLock);
-		g_u4CurrPosition = (unsigned long)InitPos;
+		g_u4CurrPosition = 0;
 		*g_pAF_Opened = 2;
 		spin_unlock(g_pAF_SpinLock);
 	}
@@ -242,45 +249,6 @@ static inline int setAFMacro(unsigned long a_u4Position)
 	g_u4AF_MACRO = a_u4Position;
 	spin_unlock(g_pAF_SpinLock);
 	return 0;
-}
-
-/*
- * KG8: park the lens at infinity (position 0) gently when the camera is
- * closed.  The vendor camera HAL starts every session by commanding position
- * 0; jumping there in a single DAC step from a held focus position makes the
- * lens slam into the mechanical stop, which is the click heard on every mode
- * or camera switch.  Ramping down in small steps is silent and leaves the
- * lens exactly where the next session expects it (so the open-time MOVETO 0
- * is a no-op).
- */
-#define KG8_PARK_STEP 16
-static void kg8_park_lens(void)
-{
-	unsigned long pos;
-
-	if (!g_vcm_initialized || g_pstAF_I2Cclient == NULL)
-		return;
-
-	spin_lock(g_pAF_SpinLock);
-	pos = g_u4CurrPosition;
-	spin_unlock(g_pAF_SpinLock);
-
-	if (pos == 0 || pos > g_u4AF_MACRO)
-		return;
-
-	while (pos > 0) {
-		pos = (pos > KG8_PARK_STEP) ? (pos - KG8_PARK_STEP) : 0;
-		if (s4AF_WriteReg((unsigned short)pos) != 0)
-			return;
-		usleep_range(1500, 1700);
-	}
-
-	spin_lock(g_pAF_SpinLock);
-	g_u4CurrPosition = 0;
-	g_u4TargetPosition = 0;
-	spin_unlock(g_pAF_SpinLock);
-
-	pr_info("DW9800WAF parked lens at 0\n");
 }
 
 /* ////////////////////////////////////////////////////////////// */
@@ -330,8 +298,6 @@ int DW9800WAF_Release_Main(struct inode *a_pstInode, struct file *a_pstFile)
 
 	if (*g_pAF_Opened) {
 		LOG_INF("Free\n");
-
-		kg8_park_lens();
 
 		spin_lock(g_pAF_SpinLock);
 		*g_pAF_Opened = 0;
