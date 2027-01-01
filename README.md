@@ -106,6 +106,11 @@ otherwise.
 - [x] Volume / power keys; reboot / recovery / bootloader / power-off
 - [x] Wi-Fi (in-tree gen4m driver; stock vendor `.ko` modules blacklisted)
 - [x] Cameras: rear + front (image capture; mirror and colour fixed)
+- [x] Camera auto-focus / portrait / manual focus (build 46 restored the stock
+      sensor-list order so the HAL maps the AF config to the right sensor;
+      back-camera focus and portrait work, front camera quality improved)
+- [x] USB OTG host mode (build 47/48: balanced IDDIG IRQ, direct ADC check,
+      RT9471 boost; confirmed working on device)
 - [x] Fingerprint (Silead HAL + in-kernel `tran_fp`), responsive after build 31
 - [x] Flashlight: rear LED from Quick Settings torch **and** camera flash
 - [x] Audio: speaker + earpiece playback (build 38, external speaker PA / AW
@@ -121,19 +126,9 @@ otherwise.
 
 ### Not working / open
 
-- [ ] Camera auto-focus / portrait / manual focus — build 42 reports the main
-      sensor as `S5KGM1STEXT2` (stock KG8 identity, ID `0x2000F8D1`) so the
-      vendor HAL's lens list resolves to `FP5516WE4AF` instead of `Dummy`;
-      build 43 restored the main-sensor power sequence; build 44 fixes the
-      16-bit truncation of the 32-bit sensor ID in `open()` (pending device
+- [ ] Camera VCM click on mode / camera switch — lens is now parked at
+      infinity in small steps when the camera closes (build 49, pending device
       test)
-- [ ] Front camera quality — build 43 restores the stock init-table values and
-      ports the ov8856 OTP (AWB + LSC) load/apply path from stock (pending
-      device test)
-- [ ] USB OTG host mode — works since build 40; build 43 attached the
-      `OTG_CTL` sysfs node to the DT's existing `tran_battery` device; build 44
-      re-runs the host connect work when host mode is enabled while an OTG
-      adapter is already plugged (pending device test)
 - [ ] Battery percentage / cycle count — still inaccurate on device; deferred
 - [ ] AC / fast charging — still does not work on device; deferred
 - [ ] Wired headset detection / FM radio — not verified yet
@@ -578,6 +573,30 @@ Build 48 changes:
   (once per AF open) shows what the HAL requests and whether the driver had
   to re-initialise.
 - `collect_logs.sh`: include `DW9800WAF` lines in `dmesg_camera.txt`.
+
+### Build 49: park the VCM gently instead of slamming it to 0 on mode switch
+
+Run 48 device logs showed the last remaining click source.  The AF rail stayed
+powered and `initdrv()` was skipped as intended (`need_init=0`), but the
+vendor HAL starts every camera session with `MOVETO 0`:
+
+```
+DW9800WAF reopen: target=0 pos=512 need_init=1
+DW9800WAF reopen: target=0 pos=452 need_init=0
+DW9800WAF reopen: target=0 pos=366 need_init=0
+```
+
+Because the rail stayed on, the lens was still held at its last focus position
+(~450 of 1023) when the HAL asked for 0, so the driver wrote 0 in one DAC step
+and the lens slammed into the infinity stop (the audible click).
+
+Build 49 changes (`DW9800WAF.c`):
+- on `AF_Release` the driver now ramps the lens down to 0 in small steps
+  (`KG8_PARK_STEP` 16 units, ~1.5 ms per step, ~45 ms for a mid-range
+  position), which is silent;
+- the next session's open-time `MOVETO 0` then matches the current position and
+  is a no-op, so nothing moves when switching modes or cameras;
+- new dmesg line `DW9800WAF parked lens at 0` once per camera close.
 
 ## Credits / license
 

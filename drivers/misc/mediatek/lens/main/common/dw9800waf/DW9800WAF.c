@@ -244,6 +244,45 @@ static inline int setAFMacro(unsigned long a_u4Position)
 	return 0;
 }
 
+/*
+ * KG8: park the lens at infinity (position 0) gently when the camera is
+ * closed.  The vendor camera HAL starts every session by commanding position
+ * 0; jumping there in a single DAC step from a held focus position makes the
+ * lens slam into the mechanical stop, which is the click heard on every mode
+ * or camera switch.  Ramping down in small steps is silent and leaves the
+ * lens exactly where the next session expects it (so the open-time MOVETO 0
+ * is a no-op).
+ */
+#define KG8_PARK_STEP 16
+static void kg8_park_lens(void)
+{
+	unsigned long pos;
+
+	if (!g_vcm_initialized || g_pstAF_I2Cclient == NULL)
+		return;
+
+	spin_lock(g_pAF_SpinLock);
+	pos = g_u4CurrPosition;
+	spin_unlock(g_pAF_SpinLock);
+
+	if (pos == 0 || pos > g_u4AF_MACRO)
+		return;
+
+	while (pos > 0) {
+		pos = (pos > KG8_PARK_STEP) ? (pos - KG8_PARK_STEP) : 0;
+		if (s4AF_WriteReg((unsigned short)pos) != 0)
+			return;
+		usleep_range(1500, 1700);
+	}
+
+	spin_lock(g_pAF_SpinLock);
+	g_u4CurrPosition = 0;
+	g_u4TargetPosition = 0;
+	spin_unlock(g_pAF_SpinLock);
+
+	pr_info("DW9800WAF parked lens at 0\n");
+}
+
 /* ////////////////////////////////////////////////////////////// */
 long DW9800WAF_Ioctl_Main(struct file *a_pstFile,
 		unsigned int a_u4Command, unsigned long a_u4Param)
@@ -291,6 +330,8 @@ int DW9800WAF_Release_Main(struct inode *a_pstInode, struct file *a_pstFile)
 
 	if (*g_pAF_Opened) {
 		LOG_INF("Free\n");
+
+		kg8_park_lens();
 
 		spin_lock(g_pAF_SpinLock);
 		*g_pAF_Opened = 0;
