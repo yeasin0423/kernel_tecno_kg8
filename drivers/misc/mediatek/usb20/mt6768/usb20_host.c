@@ -25,6 +25,7 @@
 #include "usb20.h"
 #include <linux/of_irq.h>
 #include <linux/of_address.h>
+#include <linux/iio/consumer.h>
 #ifdef CONFIG_MTK_USB_TYPEC
 #ifdef CONFIG_TCPC_CLASS
 #include "tcpm.h"
@@ -103,6 +104,16 @@ static struct pinctrl_state *pinctrl_low;
 struct device_node		*usb_node;
 static int iddig_eint_num;
 static ktime_t ktime_start, ktime_end;
+/*
+ * KG8 does not have a real IDDIG pin wired to the SoC: the USB ID/OTG
+ * state comes from the charger side and is exposed as a (fake) typec
+ * detect on the otg_iddig DT node together with the AUX_IN4_CHG ADC
+ * channel.  Mirror the stock kernel: read that channel to validate an
+ * OTG insert before switching MUSB into host mode.
+ */
+static bool fake_typec_otg_detect;
+static bool fake_otg_insert;
+static struct iio_channel *otg_iddig_iio;
 
 static struct musb_fifo_cfg fifo_cfg_host[] = {
 { .hw_ep_num = 1, .style = MUSB_FIFO_TX,
@@ -602,6 +613,45 @@ static void do_host_work(struct work_struct *data)
 	struct mt_usb_work *work =
 		container_of(data, struct mt_usb_work, dwork.work);
 
+	/*
+	 * Fake typec OTG detect (stock KG8 behaviour): when the iddig
+	 * interrupt fires, check the AUX_IN4_CHG ADC voltage.  A real OTG
+	 * adapter sits in the 180..400 mV window; anything else is a
+	 * spurious/charger event, so re-arm the interrupt for the opposite
+	 * edge and stay in device mode.
+	 */
+	if (fake_typec_otg_detect && otg_iddig_iio &&
+	    work->ops == CONNECTION_OPS_CONN) {
+		int val = 0, ret;
+		int mv;
+
+		ret = iio_read_channel_processed(otg_iddig_iio, &val);
+		if (ret < 0) {
+			DBG(0, "iio_read failed %d\n", ret);
+		} else {
+			mv = (val * 1500) >> 12;
+			DBG(0, "ret = %d\n", mv);
+			if (mv < 180 || mv >= 401) {
+				fake_otg_insert = true;
+				irq_set_irq_type(iddig_eint_num,
+						 IRQF_TRIGGER_HIGH);
+				enable_irq(iddig_eint_num);
+				DBG(0, "switch_int_to_device is done\n");
+				kfree(work);
+				return;
+			}
+		}
+	}
+	if (work->ops == CONNECTION_OPS_DISC && fake_otg_insert) {
+		DBG(0, "fake_otg_insert = %d\n", 1);
+		fake_otg_insert = false;
+		irq_set_irq_type(iddig_eint_num, IRQF_TRIGGER_LOW);
+		enable_irq(iddig_eint_num);
+		DBG(0, "switch_int_to_host is done\n");
+		kfree(work);
+		return;
+	}
+
 	/* kernel_init_done should be set in
 	 * early-init stage through init.$platform.usb.rc
 	 */
@@ -811,6 +861,17 @@ static int otg_iddig_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	fake_typec_otg_detect = of_property_read_bool(node,
+						"fake_typec_otg_detect");
+	DBG(0, "fake_typec_otg_detect = %d\n", fake_typec_otg_detect);
+	if (fake_typec_otg_detect) {
+		otg_iddig_iio = iio_channel_get(dev, "AUX_IN4_CHG");
+		if (IS_ERR(otg_iddig_iio)) {
+			DBG(0, "get AUX_IN4_CHG iio channel fail\n");
+			otg_iddig_iio = NULL;
+		}
+	}
+
 	return 0;
 }
 
@@ -878,6 +939,13 @@ void mt_usb_otg_init(struct musb *musb)
 		iddig_int_init();
 		vbus_control = 1;
 #endif /* CONFIG_TCPC_CLASS */
+#else
+	/* KG8: no Oplus charger code, but OTG still needs the iddig driver
+	 * (host controlled by IDDIG / fake typec detect, like stock).
+	 */
+	DBG(0, "host controlled by IDDIG\n");
+	iddig_int_init();
+	vbus_control = 1;
 #endif /* OPLUS_FEATURE_CHG_BASIC */
 
 	/* EP table */
