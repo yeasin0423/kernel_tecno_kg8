@@ -168,9 +168,14 @@ Drivers live in `drivers/misc/mediatek/lcm/nt36672c_fhdp_dsi_vdo_{hx_sharp,tm_tm
    `TRAN_*` configs/drivers still to port.
 8. **Vendor modules** — Wi-Fi/BT via in-tree drivers, stock vendor `.ko`
    blacklisted via cmdline.
-9. **Audio** — [x] speaker playback (external speaker PA / AW amp on the
-   `tran_audio,audio` DT node, build 38) and Bluetooth A2DP; [ ] mic /
-   headset / earpiece paths still unverified.
+9. **Audio** — [x] speaker + earpiece playback (external speaker PA / AW amp
+   on the `tran_audio,audio` DT node, build 38), microphone and Bluetooth
+   A2DP; [ ] wired headset detection still unverified.
+10. **Sensors / radios** — [x] proximity (auto-rotate), ambient light
+    (auto-brightness), vibration, GPS, mobile data, calls/SMS; [ ] FM radio
+    unverified.
+11. **USB OTG** — [ ] host mode fix in build 39 (iddig driver + fake typec
+    OTG detect + RT9471 OTG boost), pending device test.
 
 ## Other Transsion (Tecno / Infinix / itel) sources checked
 

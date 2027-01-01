@@ -108,13 +108,23 @@ otherwise.
 - [x] Cameras: rear + front (image capture; mirror and colour fixed)
 - [x] Fingerprint (Silead HAL + in-kernel `tran_fp`), responsive after build 31
 - [x] Flashlight: rear LED from Quick Settings torch **and** camera flash
-- [x] Audio: speaker playback (build 38, external speaker PA / AW amp driven
-      from `tran_audio,audio`), Bluetooth A2DP audio
+- [x] Audio: speaker + earpiece playback (build 38, external speaker PA / AW
+      amp driven from `tran_audio,audio`), microphone, Bluetooth A2DP audio
+- [x] Sensors: proximity (auto-rotate) and ambient light (auto-brightness)
+- [x] Vibration, mobile data, calls and SMS
+- [x] GPS
 - [ ] Battery percentage / cycle count — not fully fixed; still inaccurate on
       device. Needs more testing, logs and work; deferred for now (see below).
 - [x] Basic charging through the MTK PMIC path (USB), battery temperature
 - [ ] AC / fast charging — RT9471 driver + BC1.2 detection are built, but fast
       charging still does not work on device. Deferred for now (see below).
+
+### Not working / open
+
+- [ ] USB OTG host mode — fix in build 39 (pending device test)
+- [ ] Battery percentage / cycle count — still inaccurate on device; deferred
+- [ ] AC / fast charging — still does not work on device; deferred
+- [ ] Wired headset detection / FM radio — not verified yet
 
 ### Build 36: fuelgauge daemon ABI translation (battery percentage not fully fixed)
 
@@ -200,6 +210,34 @@ mt6768-mt6358 sound: tran_ext_amp_switch+++ OFF
 Speaker playback works (video with sound), and Bluetooth earbuds connect and
 play audio (A2DP) fine.
 
+### Build 39: USB OTG host mode (pending device verification)
+
+Build 39 (commit `a2faf0117`; CI run `53146209507`, artifact `kg8-kernel-39`,
+sha256 `9120b2fdbcd6ca92428517b7098e2b85eb444b602e3221cfc0838043650a6686`)
+fixes USB OTG: the port worked only as a device (adb/MTP), because the tree's
+`mt6768/usb20_host.c` registered the `otg_iddig` platform driver (which drives
+MUSB host mode) only inside `OPLUS_FEATURE_CHG_BASIC`, a macro that is disabled
+for KG8. So `iddig_int_init()` never ran, no IDDIG interrupt was requested,
+`vbus_control` stayed 0 and host mode could never be entered.
+
+Ported from the stock vmlinux:
+- `mt_usb_otg_init()` now always registers the `otg_iddig` driver and sets
+  `vbus_control = 1` (`CONFIG_MTK_USB_TYPEC` is off, so the IDDIG path is
+  used);
+- `otg_iddig_probe()` parses `fake_typec_otg_detect` and grabs the
+  `AUX_IN4_CHG` IIO channel (KG8 has no real IDDIG pin; the charger side
+  reports OTG insert as a fake typec detect);
+- `do_host_work()` validates `CONNECTION_OPS_CONN` by reading `AUX_IN4_CHG`:
+  only 180..400 mV is treated as a real OTG adapter, anything else re-arms the
+  interrupt for the opposite edge and stays in device mode.
+
+With `vbus_control = 1` the existing `_set_vbus()` path enables the RT9471 OTG
+boost through `charger_dev_enable_otg()` / `set_boost_current_limit()`.
+
+Expected dmesg after boot: `iddig_eint_num<...>`, `fake_typec_otg_detect = 1`;
+when an OTG device is plugged: `id pin assert, connect`, `ret = <mV>`,
+`work start, is_host=0, host_on=1`, `rt9471_enable_otg en = 1`.
+
 ### Deferred work (battery percentage + fast charging)
 
 Battery percentage and fast charging are **not fixed** and are being skipped
@@ -214,9 +252,8 @@ items below.
 - [ ] AC / fast charging: still not working after RT9471/BC1.2 bring-up; needs
       more work and logs, deferred for now (HL7138 divider charger also missing).
 - [ ] Transsion extras: `TRAN_*` drivers, `F2FS_TRAN_GC`, `tran_gc`
-- [ ] Audio: speaker playback and Bluetooth A2DP verified (build 38); mic /
-      headset / earpiece paths still unverified.
-- [ ] Sensors, GPS/FM: not ported yet
+- [ ] USB OTG host mode: fix in build 39, pending device test.
+- [ ] Wired headset detection / FM radio: not verified yet.
 - [ ] Vendor `.ko` modules: align vermagic/CRCs or build in-tree equivalents
 - [ ] Recovery `adb shell` SELinux context (userspace sepolicy, not kernel)
 
@@ -233,6 +270,7 @@ items below.
 | 36 | `f90947b05` | yes | Fuelgauge daemon ABI translation added (no daemon version/size errors, `CYCLE_COUNT=933`), but **battery percentage still inaccurate on device** — needs more testing/logs, deferred. Brightness, flashlight, camera, fingerprint still fine. Charging stuck at USB SDP 500 mA. |
 | 37 | `cbd39f304` | yes | Revert MTK BPF array-map bounds check (GSI networking); RT9471 charger + BC1.2 charger-type detection built. **Fast charging still does not work on device** — deferred, needs more testing/logs; HL7138 divider charger still missing. Battery percentage still inaccurate. |
 | 38 | `9e62fe72b` | yes | **Speaker audio fixed** (AW PA on `tran_audio,audio` node: `pa_type_gpio = 405` value 1, `extamp_gpio = 476`, `tran_ext_amp_switch+++ ON/OFF` on playback); video plays with sound, Bluetooth earbuds connect and A2DP audio works. Battery percentage and fast charging still deferred. |
+| 39 | `a2faf0117` | pending | USB OTG host mode: always register `otg_iddig` driver, set `vbus_control = 1`, parse `fake_typec_otg_detect` + `AUX_IN4_CHG` IIO channel, validate OTG insert (180..400 mV) in `do_host_work()` before enabling MUSB host mode + RT9471 OTG boost. Battery percentage and fast charging still deferred. |
 
 ## Credits / license
 
