@@ -217,6 +217,27 @@ static inline int setAFMacro(unsigned long a_u4Position)
 	return 0;
 }
 
+/*
+ * The vendor AF HAL sends AFIOC_S_SETPARA during AF init (OIS mode/position
+ * parameters).  FP5516WE4AF is a plain VCM without OIS, so accept the
+ * command and ignore its payload instead of returning -EPERM: the HAL
+ * aborts AF setup when this ioctl fails.
+ */
+static inline int setAFPara(__user struct stAF_MotorCmd *pstMotorCmd)
+{
+	struct stAF_MotorCmd stMotorCmd;
+
+	if (copy_from_user(&stMotorCmd, pstMotorCmd, sizeof(stMotorCmd))) {
+		LOG_INF("copy from user failed when getting motor command\n");
+		return -EFAULT;
+	}
+
+	LOG_INF("SETPARA cmd=0x%x param=0x%x\n",
+		stMotorCmd.u4CmdID, stMotorCmd.u4Param);
+
+	return 0;
+}
+
 long FP5516WE4AF_Ioctl(struct file *a_pstFile, unsigned int a_u4Command,
 		       unsigned long a_u4Param)
 {
@@ -239,6 +260,11 @@ long FP5516WE4AF_Ioctl(struct file *a_pstFile, unsigned int a_u4Command,
 
 	case AFIOC_T_SETMACROPOS:
 		i4RetValue = setAFMacro(a_u4Param);
+		break;
+
+	case AFIOC_S_SETPARA:
+		i4RetValue = setAFPara(
+			(__user struct stAF_MotorCmd *)(a_u4Param));
 		break;
 
 	default:

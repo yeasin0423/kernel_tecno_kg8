@@ -125,6 +125,31 @@ static struct iio_channel *otg_iddig_iio;
 static bool otg_host_allowed = true;
 static bool typec_req_host;
 static bool iddig_req_host;
+/*
+ * KG8: keep the IDDIG IRQ enable/disable balanced.  The handler disables the
+ * IRQ with disable_irq_nosync() and the host work re-arms it; before this
+ * helper the code could call enable_irq() on an already enabled line (e.g.
+ * when host mode was disabled), which produced "Unbalanced enable for IRQ"
+ * and left the IRQ in an inconsistent state so re-enabling OTG never saw a
+ * new insert.
+ */
+static bool iddig_irq_disabled;
+
+static void kg8_iddig_irq_enable(void)
+{
+	if (iddig_eint_num > 0 && iddig_irq_disabled) {
+		iddig_irq_disabled = false;
+		enable_irq(iddig_eint_num);
+	}
+}
+
+static void kg8_iddig_irq_disable(void)
+{
+	if (iddig_eint_num > 0 && !iddig_irq_disabled) {
+		iddig_irq_disabled = true;
+		disable_irq_nosync(iddig_eint_num);
+	}
+}
 
 bool mt_usb_otg_host_allowed(void)
 {
@@ -153,10 +178,20 @@ void mt_usb_otg_set_host_allowed(bool allow)
 	 * re-run the connect work now.  Keep the IRQ disabled here so
 	 * the connect work re-arms it with a balanced enable.
 	 */
-	if (iddig_req_host || fake_otg_insert) {
+	/*
+	 * The adapter may still be plugged after host mode was disabled.
+	 * The IDDIG line cannot be trusted at this point (the disconnect
+	 * re-arm can consume a spurious edge while the adapter stays in),
+	 * so always let the connect work validate the AUX_IN4 ADC and start
+	 * host mode when the adapter is really present.  The work re-arms
+	 * the IRQ for the opposite edge when the ADC rejects it.
+	 */
+	if (mtk_musb && mtk_musb->is_host)
+		return;
+	if (iddig_req_host || fake_otg_insert ||
+	    (fake_typec_otg_detect && otg_iddig_iio)) {
 		fake_otg_insert = false;
-		if (iddig_eint_num > 0)
-			disable_irq_nosync(iddig_eint_num);
+		kg8_iddig_irq_disable();
 		mt_usb_host_connect(0);
 	}
 }
@@ -524,14 +559,14 @@ static int host_plug_test_triggered;
 void switch_int_to_device(struct musb *musb)
 {
 	irq_set_irq_type(iddig_eint_num, IRQF_TRIGGER_HIGH);
-	enable_irq(iddig_eint_num);
+	kg8_iddig_irq_enable();
 	DBG(0, "%s is done\n", __func__);
 }
 
 void switch_int_to_host(struct musb *musb)
 {
 	irq_set_irq_type(iddig_eint_num, IRQF_TRIGGER_LOW);
-	enable_irq(iddig_eint_num);
+	kg8_iddig_irq_enable();
 	DBG(0, "%s is done\n", __func__);
 }
 
@@ -669,7 +704,7 @@ static void do_host_work(struct work_struct *data)
 		fake_otg_insert = true;
 		if (iddig_eint_num > 0) {
 			irq_set_irq_type(iddig_eint_num, IRQF_TRIGGER_HIGH);
-			enable_irq(iddig_eint_num);
+			kg8_iddig_irq_enable();
 		}
 		kfree(work);
 		return;
@@ -699,7 +734,7 @@ static void do_host_work(struct work_struct *data)
 				fake_otg_insert = true;
 				irq_set_irq_type(iddig_eint_num,
 						 IRQF_TRIGGER_HIGH);
-				enable_irq(iddig_eint_num);
+				kg8_iddig_irq_enable();
 				DBG(0, "switch_int_to_device is done\n");
 				kfree(work);
 				return;
@@ -710,7 +745,7 @@ static void do_host_work(struct work_struct *data)
 		DBG(0, "fake_otg_insert = %d\n", 1);
 		fake_otg_insert = false;
 		irq_set_irq_type(iddig_eint_num, IRQF_TRIGGER_LOW);
-		enable_irq(iddig_eint_num);
+		kg8_iddig_irq_enable();
 		DBG(0, "switch_int_to_host is done\n");
 		kfree(work);
 		return;
@@ -881,7 +916,7 @@ static irqreturn_t mt_usb_ext_iddig_int(int irq, void *dev_id)
 		mt_usb_host_connect(0);
 	else
 		mt_usb_host_disconnect(0);
-	disable_irq_nosync(iddig_eint_num);
+	kg8_iddig_irq_disable();
 	return IRQ_HANDLED;
 }
 
@@ -924,6 +959,7 @@ static int otg_iddig_probe(struct platform_device *pdev)
 			iddig_eint_num, ret);
 		return ret;
 	}
+	iddig_irq_disabled = false;
 
 	fake_typec_otg_detect = of_property_read_bool(node,
 						"fake_typec_otg_detect");

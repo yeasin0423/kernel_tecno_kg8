@@ -592,7 +592,7 @@ kal_uint16 addr_data_pair_init_ov8856ff[] = {
 	0x3611, 0x58,
 	0x3612, 0x5c,
 	0x3613, 0xca,
-	0x3614, 0x50,
+	0x3614, 0x60,
 	0x3628, 0xff,
 	0x3629, 0xff,
 	0x362a, 0xff,
@@ -660,11 +660,10 @@ kal_uint16 addr_data_pair_init_ov8856ff[] = {
 	0x382b, 0x01,
 	0x3830, 0x06,
 	0x3836, 0x02,
-	0x3837, 0x10,
 	0x3862, 0x04,
 	0x3863, 0x08,
 	0x3cc0, 0x33,
-	0x3d85, 0x14,
+	0x3d85, 0x17,
 	0x3d8c, 0x73,
 	0x3d8d, 0xde,
 	0x4001, 0xe0,
@@ -1167,7 +1166,7 @@ struct otp_struct {
 	kal_uint32 lsc_checksum;
 };
 
-static int read_otp(struct otp_struct *otp_ptr)
+static int __maybe_unused read_otp(struct otp_struct *otp_ptr)
 {
 	kal_uint32 val, flag, base, base2, sum;
 	int i;
@@ -1265,7 +1264,7 @@ static int read_otp(struct otp_struct *otp_ptr)
 	return otp_ptr->flag;
 }
 
-static int apply_otp(struct otp_struct *otp_ptr)
+static int __maybe_unused apply_otp(struct otp_struct *otp_ptr)
 {
 	kal_uint32 r_gain, g_gain, b_gain, min_gain, val;
 	int i;
@@ -1364,6 +1363,15 @@ static kal_uint32 open(void)
 	sensor_init();
 	mdelay(10);
 	set_mirror_flip(imgsensor.mirror);
+	/*
+	 * KG8: OTP (AWB/LSC) load/apply is disabled again.  The ported
+	 * read_otp()/apply_otp() path wrote the LSC table even when the
+	 * OTP LSC block was absent or its checksum failed (flag was set
+	 * to 0x150 unconditionally), which produced a strong green tint
+	 * on the front camera in build 43/44.  Keep the helpers for a
+	 * later, verified port; do not apply unvalidated calibration data.
+	 */
+	#if 0
 	{
 		struct otp_struct *otp_ptr;
 
@@ -1379,6 +1387,7 @@ static kal_uint32 open(void)
 			kfree(otp_ptr);
 		}
 	}
+	#endif
 	spin_lock(&imgsensor_drv_lock);
 
 	imgsensor.autoflicker_en = KAL_FALSE;
