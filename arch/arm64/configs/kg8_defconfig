@@ -5315,7 +5315,7 @@ CONFIG_SBITMAP=y
 CONFIG_LOCALVERSION="-yeasin0423"
 # CONFIG_LOCALVERSION_AUTO is not set
 CONFIG_CUSTOM_KERNEL_LCM="nt36672c_fhdp_dsi_vdo_hx_sharp_kg8 nt36672c_fhdp_dsi_vdo_tm_tm_kg8"
-CONFIG_CUSTOM_KERNEL_IMGSENSOR="s5kgm1st_mipi_raw gc08a3_mipi_raw ov8856ff_mipi_raw gc02m1b_mipi_raw ov02b1b_mipi_raw gc6153_serial_yuv"
+CONFIG_CUSTOM_KERNEL_IMGSENSOR="s5kgm1stext2_mipi_raw gc08a3_mipi_raw ov8856ff_mipi_raw gc02m1b_mipi_raw ov02b1b_mipi_raw gc6153_serial_yuv"
 CONFIG_CUSTOM_KERNEL_CAM_CAL_DRV=""
 CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE_NAMES=""
 CONFIG_BUILD_ARM64_APPENDED_KERNEL_IMAGE_NAME="Image.gz"

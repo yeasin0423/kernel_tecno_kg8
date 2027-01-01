@@ -121,12 +121,13 @@ otherwise.
 
 ### Not working / open
 
-- [ ] Camera auto-focus / portrait / manual focus — build 40 brought the AF
-      rail up but the vendor HAL requests the `Dummy` motor name; build 41 maps
-      it to `FP5516WE4AF` (pending device test)
-- [ ] USB OTG host mode — works since build 40, but the Settings "USB OTG"
-      toggle does not control it; build 41 adds dual_role write support so the
-      toggle gates host mode (pending device test)
+- [ ] Camera auto-focus / portrait / manual focus — build 42 reports the main
+      sensor as `S5KGM1STEXT2` (stock KG8 identity, ID `0x2000F8D1`) so the
+      vendor HAL's lens list resolves to `FP5516WE4AF` instead of `Dummy`
+      (pending device test)
+- [ ] USB OTG host mode — works since build 40; build 42 exposes the
+      `tran_battery/OTG_CTL` sysfs node that the Phh "USB OTG" toggle writes,
+      so the Settings toggle gates host mode (pending device test)
 - [ ] Battery percentage / cycle count — still inaccurate on device; deferred
 - [ ] AC / fast charging — still does not work on device; deferred
 - [ ] Wired headset detection / FM radio — not verified yet
@@ -277,7 +278,8 @@ items below.
 | 38 | `9e62fe72b` | yes | **Speaker audio fixed** (AW PA on `tran_audio,audio` node: `pa_type_gpio = 405` value 1, `extamp_gpio = 476`, `tran_ext_amp_switch+++ ON/OFF` on playback); video plays with sound, Bluetooth earbuds connect and A2DP audio works. Battery percentage and fast charging still deferred. |
 | 39 | `a2faf0117` | yes | USB OTG host mode: always register `otg_iddig` driver, set `vbus_control = 1`, parse `fake_typec_otg_detect` + `AUX_IN4_CHG` IIO channel, validate OTG insert (180..400 mV) in `do_host_work()` before enabling MUSB host mode + RT9471 OTG boost. OTG adapter triggers IDDIG but reads ~510 mV, rejected by 180..400 mV window. Battery percentage and fast charging still deferred. |
 | 40 | `74b4df0d4` | yes | **USB OTG works** (IDDIG + 180..800 mV window, RT9471 OTG boost, host enumerates). AF power rail now comes up (`regulator_get cam0_vcamaf`, no more `pmic_camaf set 2800 fail`), but **focus / portrait / manual modes still dead**: the vendor HAL asks for motor name `Dummy` (its lens-list lookup fails), which the kernel rejects. OTG is not controlled by the Settings toggle. Battery percentage and fast charging still deferred. |
-| 41 | `6a0932482` | pending | AF: map the HAL's `Dummy` motor request to `FP5516WE4AF` so AF init succeeds. USB OTG: make dual_role_usb `mode`/`power_role`/`data_role` writable and gate host mode on it, so the Settings "USB OTG" toggle (phh prop `persist.sys.phh.transsion.usbotg`) controls OTG. CI run `53162623501`, image sha256 `9da264198ea242e2c429ebbb8035bc529ad35f5e51ba87c59b9fb5f9a6cf7e04`. Battery percentage and fast charging still deferred. |
+| 41 | `6a0932482` | yes | AF: `Dummy` motor request mapped to `FP5516WE4AF` (motor opens, `initAF` succeeds), but `dumpsys` still reports `afAvailableModes [0]` and the HAL crashes in `AfMgr::getFocusRange` because the vendor HAL identifies the main sensor as `S5KGM1STEXT2` while the kernel reported `S5KGM1ST` (`0xF8D1`). USB OTG still works, but the Phh toggle writes `tran_battery/OTG_CTL`, which did not exist, so the toggle still did nothing. Battery percentage and fast charging still deferred. |
+| 42 | pending | pending | Camera AF: rename main sensor driver to `s5kgm1stext2_mipi_raw`, report ID `0x2000F8D1` and `S5KGM1STEXT2` in `kdSensorList` so the vendor HAL lens list resolves to `FP5516WE4AF` (matches stock KG8). USB OTG: add `/sys/devices/platform/tran_battery/OTG_CTL` wired to the host-mode gate so the Settings toggle controls OTG. Battery percentage and fast charging still deferred. |
 
 ### Build 40: camera AF (FP5516WE4AF + vldo28) and OTG detection diagnostics
 
@@ -347,6 +349,37 @@ Expected on device:
   `TargetPosition = ...` on focus, and `afAvailableModes` listing focus modes.
 - OTG: `kg8: otg host allowed = 0` when the Settings toggle is off (OTG
   adapter ignored), `kg8: otg host allowed = 1` when on.
+
+### Build 42: main sensor as `S5KGM1STEXT2` + `tran_battery/OTG_CTL`
+
+Run 41 logs showed the `Dummy` → `FP5516WE4AF` mapping works
+(`FP5516WE4AF_DRV [initAF]` runs), but the HAL still reports
+`afAvailableModes [0]` for the back camera and later crashes in
+`NS3Av3::AfMgr::getFocusRange` (null lens). The vendor HAL's sensor list
+identifies the main camera as `S5KGM1STEXT2_MIPI_RAW` (ID `0x2000F8D1`, same
+as the stock KG8 kernel's dedicated `s5kgm1stext2` driver), while this tree
+reported the donor `S5KGM1ST` identity (`0xF8D1`). The HAL's lens-list lookup
+therefore missed and fell back to `Dummy`.
+
+Build 42 changes:
+- main sensor driver folder renamed to `s5kgm1stext2_mipi_raw`, reports
+  `S5KGM1STEXT2_SENSOR_ID` (`0x2000F8D1`) in `get_imgsensor_id`, `open` and
+  `SENSOR_FEATURE_CHECK_SENSOR_ID`; `kdSensorList` and
+  `CONFIG_CUSTOM_KERNEL_IMGSENSOR` use `s5kgm1stext2_mipi_raw`;
+- added `kg8_otg_ctl.c` exposing `/sys/devices/platform/tran_battery/OTG_CTL`
+  (the exact path the Phh handler's `find /sys/ -path *tran_battery/OTG_CTL`
+  looks for), wired to `mt_usb_otg_set_host_allowed()`; `0` blocks OTG and
+  tears down an active host session, `1` allows it;
+- log collector now feeds commands to the device root shell on stdin (fixes
+  the broken `dmesg_camera.txt` quoting) and records the `OTG_CTL` node.
+
+Expected on device:
+- Camera: `S5KGM1STEXT2 open success: 0x2000f8d1`, HAL requests
+  `FP5516WE4AF` (or the `Dummy` mapping still catches it), `dumpsys
+  media.camera` shows `afAvailableModes [0 1 2 3 4]` for device 0, and
+  `TargetPosition` appears on focus.
+- OTG: `/sys/devices/platform/tran_battery/OTG_CTL` exists; toggling Settings
+  "USB OTG" writes 0/1 and logs `kg8: otg host allowed = 0/1`.
 
 ## Credits / license
 

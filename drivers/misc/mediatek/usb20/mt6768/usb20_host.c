@@ -124,6 +124,11 @@ static struct iio_channel *otg_iddig_iio;
  */
 static bool otg_host_allowed = true;
 
+bool mt_usb_otg_host_allowed(void)
+{
+	return otg_host_allowed;
+}
+
 void mt_usb_otg_set_host_allowed(bool allow)
 {
 	DBG(0, "otg host allowed = %d\n", allow);

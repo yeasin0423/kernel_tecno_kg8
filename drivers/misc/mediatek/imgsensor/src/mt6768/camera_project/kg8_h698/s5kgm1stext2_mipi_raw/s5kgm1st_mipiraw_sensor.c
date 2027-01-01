@@ -83,7 +83,7 @@ static DEFINE_SPINLOCK(imgsensor_drv_lock);
 
 
 static struct imgsensor_info_struct imgsensor_info = {
-	.sensor_id = S5KGM1ST_SENSOR_ID,
+	.sensor_id = S5KGM1STEXT2_SENSOR_ID,
 
 	.checksum_value = 0xB1F1B3CC,
 
@@ -7806,7 +7806,7 @@ static kal_uint32 get_imgsensor_id(UINT32 *sensor_id)
 			*sensor_id = ((read_cmos_sensor_8(0x0000) << 8) | read_cmos_sensor_8(0x0001));
 			if (*sensor_id == S5KGM1ST_SENSOR_ID || *sensor_id == S5KGM1SP_SENSOR_ID) {
 				*sensor_id = imgsensor_info.sensor_id;
-				printk("S5KGM1ST get_imgsensor_id success: 0x%x\n", *sensor_id);
+				printk("S5KGM1STEXT2 get_imgsensor_id success: 0x%x\n", *sensor_id);
 				return ERROR_NONE;
 			}
 			retry--;
@@ -7815,7 +7815,7 @@ static kal_uint32 get_imgsensor_id(UINT32 *sensor_id)
 		retry = 2;
 	}
 	if (*sensor_id != imgsensor_info.sensor_id) {
-		printk("S5KGM1ST get_imgsensor_id failed: 0x%x\n", *sensor_id);
+		printk("S5KGM1STEXT2 get_imgsensor_id failed: 0x%x\n", *sensor_id);
 		*sensor_id = 0xFFFFFFFF;
 		return ERROR_SENSOR_CONNECT_FAIL;
 	}
@@ -7853,7 +7853,7 @@ static kal_uint32 open(void)
 			sensor_id = ((read_cmos_sensor_8(0x0000) << 8) | read_cmos_sensor_8(0x0001));
 			if (sensor_id == S5KGM1ST_SENSOR_ID || sensor_id == S5KGM1SP_SENSOR_ID) {
 				sensor_id = imgsensor_info.sensor_id;
-				printk("S5KGM1ST open success: 0x%x\n", sensor_id);
+				printk("S5KGM1STEXT2 open success: 0x%x\n", sensor_id);
 				break;
 			}
 			retry--;
@@ -8658,17 +8658,17 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 			kal_uint32 sensor_id = 0;
 			kal_uint32 req_module_id = *feature_data;
 			get_imgsensor_id(&sensor_id);
-			if (sensor_id == S5KGM1ST_SENSOR_ID || sensor_id == S5KGM1SP_SENSOR_ID) {
+			if (sensor_id == S5KGM1STEXT2_SENSOR_ID) {
 				if (req_module_id != 0) {
 					kal_uint8 eeprom_module_id = 0;
 					kal_uint16 eeprom_reg = 0x0100;
 					iReadRegI2C((kal_uint8 *)&eeprom_reg, 2, (kal_uint8 *)&eeprom_module_id, 2, 0xa0);
 					if (eeprom_module_id == req_module_id) {
-						printk("s5kgm1stmipiraw_Sensor i2c write id: 0x%x, sensor id: 0x%x read_module_id(OK)=%d ++\n",
-							imgsensor.i2c_write_id, S5KGM1ST_SENSOR_ID, req_module_id);
-						*feature_return_para_32 = S5KGM1ST_SENSOR_ID;
+						printk("s5kgm1stext2mipiraw_Sensor i2c write id: 0x%x, sensor id: 0x%x read_module_id(OK)=%d ++\n",
+							imgsensor.i2c_write_id, S5KGM1STEXT2_SENSOR_ID, req_module_id);
+						*feature_return_para_32 = S5KGM1STEXT2_SENSOR_ID;
 					} else {
-						printk("s5kgm1stmipiraw_Sensor i2c write id: 0x%x, read_module_id(Fail)=%d req=%d --\n",
+						printk("s5kgm1stext2mipiraw_Sensor i2c write id: 0x%x, read_module_id(Fail)=%d req=%d --\n",
 							imgsensor.i2c_write_id, eeprom_module_id, req_module_id);
 						*feature_return_para_32 = 0xFFFFFFFF;
 					}
@@ -8676,9 +8676,9 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 					kal_uint8 eeprom_module_id = 0;
 					kal_uint16 eeprom_reg = 0x0100;
 					iReadRegI2C((kal_uint8 *)&eeprom_reg, 2, (kal_uint8 *)&eeprom_module_id, 2, 0xa0);
-					printk("s5kgm1stmipiraw_Sensor i2c write id: 0x%x, sensor id: 0x%x read_module_id(read)=%d ++\n",
-						imgsensor.i2c_write_id, S5KGM1ST_SENSOR_ID, eeprom_module_id);
-					*feature_return_para_32 = S5KGM1ST_SENSOR_ID;
+					printk("s5kgm1stext2mipiraw_Sensor i2c write id: 0x%x, sensor id: 0x%x read_module_id(read)=%d ++\n",
+						imgsensor.i2c_write_id, S5KGM1STEXT2_SENSOR_ID, eeprom_module_id);
+					*feature_return_para_32 = S5KGM1STEXT2_SENSOR_ID;
 				}
 			} else {
 				*feature_return_para_32 = 0xFFFFFFFF;

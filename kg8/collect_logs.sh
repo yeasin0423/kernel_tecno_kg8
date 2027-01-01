@@ -32,7 +32,9 @@ fi
 # helper: run a command as root on device and save stdout+stderr
 sh_cmd() {
     local file="$1"; shift
-    adb shell "su -c '$*'" > "$OUT/$file" 2>&1
+    # Feed the command to a root shell on stdin; avoids all nested-quote
+    # mangling when the command itself contains single/double quotes.
+    printf '%s\n' "$*" | adb shell "su -c sh" > "$OUT/$file" 2>&1
 }
 
 echo "Collecting into $OUT ..."
@@ -56,13 +58,13 @@ sh_cmd last_kmsg.txt "cat /proc/last_kmsg"
 sh_cmd dumpsys_media_camera.txt "dumpsys media.camera"
 sh_cmd camera_devnodes.txt "ls -l /dev/camera* /dev/video* /dev/media* 2>&1"
 sh_cmd dmesg_camera.txt "dmesg | grep -iE 'MAINAF|AF_|AFRegulator|kg8: Dummy|lens|imgsensor|sensor_idx|fp5516|TargetPosition' | tail -500"
-sh_cmd camera_lenslist.txt "timeout 20 grep -rl 'FP5516WE4AF' /vendor/lib64 /vendor/lib /vendor/bin /vendor/etc 2>/dev/null; echo ==; timeout 20 grep -rl 'Dummy' /vendor/lib64/libcam*.so /vendor/bin/hw/camerahalserver 2>/dev/null"
+sh_cmd camera_lenslist.txt "timeout 20 grep -rl 'FP5516WE4AF' /vendor/lib64 /vendor/lib /vendor/bin /vendor/etc 2>/dev/null; echo ==; timeout 20 grep -rl 'Dummy' /vendor/lib64/libcam*.so /vendor/bin/hw/camerahalserver 2>/dev/null; echo ==; for f in /vendor/lib64/libcameracustom.so /vendor/lib64/libcam.hal3a.v3.so; do echo -- \$f; ls -l \$f 2>&1; done"
 
 # ---------------------------------------------------------------- OTG toggle state
-sh_cmd otg_toggle.txt "echo prop=\$(getprop persist.sys.phh.transsion.usbotg); echo mode=\$(cat /sys/class/dual_role_usb/dual-role-usb20/mode 2>/dev/null); echo; grep -n -A8 -i usbotg /system/bin/phh-prop-handler.sh 2>&1 | head -40"
+sh_cmd otg_toggle.txt "echo prop=\$(getprop persist.sys.phh.transsion.usbotg); echo mode=\$(cat /sys/class/dual_role_usb/dual-role-usb20/mode 2>/dev/null); echo otg_ctl=\$(cat /sys/devices/platform/tran_battery/OTG_CTL 2>/dev/null); ls -l /sys/devices/platform/tran_battery/OTG_CTL 2>&1; echo; grep -n -A8 -i usbotg /system/bin/phh-prop-handler.sh 2>&1 | head -40"
 
 # ---------------------------------------------------------------- OTG state (before plug)
-sh_cmd otg_sysfs.txt "ls -l /sys/class/dual_role_usb /sys/class/switch /sys/class/usb_role /sys/bus/platform/devices/otg_iddig 2>&1"
+sh_cmd otg_sysfs.txt "ls -l /sys/class/dual_role_usb /sys/class/switch /sys/class/usb_role /sys/bus/platform/devices/otg_iddig /sys/devices/platform/tran_battery 2>&1"
 sh_cmd otg_dual_role.txt "for f in /sys/class/dual_role_usb/*/*; do echo == \$f; cat \$f 2>/dev/null; done"
 sh_cmd otg_switch.txt "for f in /sys/class/switch/*/*; do echo == \$f; cat \$f 2>/dev/null; done"
 sh_cmd otg_debugfs.txt "ls -l /sys/kernel/debug/usb 2>&1; cat /sys/kernel/debug/usb/musb-hdrc.0 2>/dev/null | head -60"
