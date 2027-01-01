@@ -520,6 +520,33 @@ Expected on device:
 - `MAINAF [AF_SetMotorName] requested Motor Name : FP5516WE4AF` and
   `TargetPosition = ...` when focusing; no `AfMgr::getFocusRange` crash.
 
+### Build 47: keep the AF rail up across camera mode switches
+
+Run 46 device logs confirmed the sensor list fix:
+`S5KGM1ST get_imgsensor_id success: 0xf8d1`, the HAL now requests the stock
+motor `DW9800WAF` (the FP5516WE4AF VCM is register compatible), back-camera
+focus and portrait work and the front camera quality improved.
+
+Remaining problem reported on device: an audible mechanical click inside the
+phone every time the camera app switches modes on the back camera.
+
+Cause: every mode switch closes and re-opens the camera, and the HAL calls
+`AF_Release` -> `AF_Open` on each switch.  `AFRegulatorCtrl(Stage 2)` disabled
+`cam0_vcamaf` immediately, so the VCM lost power for ~0.4 s and the lens
+snapped between positions on every switch (stock does not power-cycle the
+rail here).
+
+Build 47 changes:
+- `drivers/misc/mediatek/lens/main/main_lens.c`: `AFRegulatorCtrl` Stage 2 no
+  longer disables the AF regulator immediately; it schedules a delayed work
+  that turns the rail off after 2 s.  Stage 1 cancels the pending work before
+  enabling, so a quick re-open (mode switch) never power-cycles the VCM.  The
+  rail is still cut 2 s after the camera is closed for real.
+
+OTG note: the kernel handles a toggle in ~0.2 s (work start -> RT9471 enable
+-> work end); the remaining delay is in the userspace property handler and
+USB enumeration, matching stock behaviour.
+
 ## Credits / license
 
 - Kernel: Linux 4.14.186, GPL-2.0 (see `COPYING`).

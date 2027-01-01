@@ -38,6 +38,8 @@
 #include <linux/hrtimer.h>
 #include <linux/init.h>
 #include <linux/ktime.h>
+#include <linux/jiffies.h>
+#include <linux/workqueue.h>
 /* ------------------------- */
 
 #include "lens_info.h"
@@ -335,6 +337,28 @@ void Other_AFRegulatorCtrl(int Stage);
 static struct regulator *regVCAMAF;
 static int g_regVCAMAFEn;
 
+/*
+ * KG8: keep the AF rail (cam0_vcamaf) up for a short grace period after
+ * AF_Release.  The camera HAL closes and re-opens the sensor on every mode
+ * switch; power-cycling the VCM each time makes the lens snap between
+ * positions (audible click inside the phone).  Stock leaves the rail alone,
+ * so we only cut it once the camera has really been idle for a while.
+ */
+#define KG8_AF_REG_OFF_DELAY_MS 2000
+static struct delayed_work g_af_reg_off_work;
+static bool g_af_reg_off_work_ready;
+
+static void kg8_af_reg_off_work_fn(struct work_struct *work)
+{
+	if (regVCAMAF != NULL && g_regVCAMAFEn == 1) {
+		if (regulator_is_enabled(regVCAMAF)) {
+			regulator_disable(regVCAMAF);
+			LOG_INF("AF power off (delayed)\n");
+		}
+		g_regVCAMAFEn = 0;
+	}
+}
+
 /* 2021.11.25 linyuehan@Drv.Camera 20171 add for lens PID parameters update*/
 static int fail_update_cnt = 0, success_check_cnt = 0;
 void Oplus_Lens_PIDparam_update(struct stAF_MotorName* stMotorName)
@@ -418,9 +442,16 @@ void AFRegulatorCtrl(int Stage)
 	LOG_INF("AFIOC_S_SETPOWERCTRL Stage %d reg %p\n", Stage, regVCAMAF);
 
 	if (Stage == 0) {
+		if (!g_af_reg_off_work_ready) {
+			INIT_DELAYED_WORK(&g_af_reg_off_work,
+					  kg8_af_reg_off_work_fn);
+			g_af_reg_off_work_ready = true;
+		}
 		if (regVCAMAF == NULL)
 			regVCAMAF = kg8_af_regulator_get();
 	} else if (Stage == 1) {
+		if (g_af_reg_off_work_ready)
+			cancel_delayed_work_sync(&g_af_reg_off_work);
 		if (regVCAMAF != NULL && g_regVCAMAFEn == 0) {
 			Status = regulator_is_enabled(regVCAMAF);
 
@@ -446,20 +477,11 @@ void AFRegulatorCtrl(int Stage)
 		}
 	} else {
 		if (regVCAMAF != NULL && g_regVCAMAFEn == 1) {
-			Status = regulator_is_enabled(regVCAMAF);
-
-			LOG_INF("regulator_is_enabled %d\n", Status);
-
-			if (Status) {
-				LOG_INF("Camera Power enable\n");
-				Status = regulator_disable(regVCAMAF);
-				LOG_INF("regulator_disable %d\n", Status);
-				if (Status != 0)
-					LOG_INF("Fail to regulator_disable\n");
-			}
-			LOG_INF("AFIOC_S_SETPOWERCTRL regulator_put %p\n",
-				regVCAMAF);
-			g_regVCAMAFEn = 0;
+			LOG_INF("AF power off scheduled in %d ms\n",
+				KG8_AF_REG_OFF_DELAY_MS);
+			if (g_af_reg_off_work_ready)
+				schedule_delayed_work(&g_af_reg_off_work,
+					msecs_to_jiffies(KG8_AF_REG_OFF_DELAY_MS));
 		}
 	}
 }
