@@ -52,6 +52,15 @@ sh_cmd pstore_ls.txt "ls -l /sys/fs/pstore"
 sh_cmd console_ramoops.txt "cat /sys/fs/pstore/console-ramoops"
 sh_cmd last_kmsg.txt "cat /proc/last_kmsg"
 
+# ---------------------------------------------------------------- camera / AF
+sh_cmd dumpsys_media_camera.txt "dumpsys media.camera"
+sh_cmd camera_devnodes.txt "ls -l /dev/camera* /dev/video* /dev/media* 2>&1"
+sh_cmd dmesg_camera.txt "dmesg | grep -iE 'MAINAF|AF_|AFRegulator|kg8: Dummy|lens|imgsensor|sensor_idx|fp5516|TargetPosition' | tail -500"
+sh_cmd camera_lenslist.txt "timeout 20 grep -rl 'FP5516WE4AF' /vendor/lib64 /vendor/lib /vendor/bin /vendor/etc 2>/dev/null; echo ==; timeout 20 grep -rl 'Dummy' /vendor/lib64/libcam*.so /vendor/bin/hw/camerahalserver 2>/dev/null"
+
+# ---------------------------------------------------------------- OTG toggle state
+sh_cmd otg_toggle.txt "echo prop=\$(getprop persist.sys.phh.transsion.usbotg); echo mode=\$(cat /sys/class/dual_role_usb/dual-role-usb20/mode 2>/dev/null); echo; grep -n -A8 -i usbotg /system/bin/phh-prop-handler.sh 2>&1 | head -40"
+
 # ---------------------------------------------------------------- OTG state (before plug)
 sh_cmd otg_sysfs.txt "ls -l /sys/class/dual_role_usb /sys/class/switch /sys/class/usb_role /sys/bus/platform/devices/otg_iddig 2>&1"
 sh_cmd otg_dual_role.txt "for f in /sys/class/dual_role_usb/*/*; do echo == \$f; cat \$f 2>/dev/null; done"
