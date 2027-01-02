@@ -163,8 +163,10 @@ Per-build details, logs and the checkpoint table are in
 3. **Touch** — [x] Novatek NT36675 no-flash (SPI, firmware download from
    `/vendor/firmware`), orientation fixed. Synaptics TCM not needed on this unit.
 4. **Charging** — [x] basic MTK PMIC charging; [x] battery percentage / cycle
-   count; [ ] AC / fast charging still not working on device (RT9471 + BC1.2
-   built, HL7138 still to port). Needs more logs, a fix and device testing.
+   count; [x] AC / fast charging (RT9471 + BC1.2 + HL7138 + PCA-RFC TA / PE5,
+   build 60: PE5 holds CC/CV, ~18 W at 73 % SOC, A/B matched to stock);
+   [x] USB data-port (SDP) charging (build 61: AICL/PE probing skipped for
+   `STANDARD_HOST`/`CHARGING_HOST`, 1500 mA input limit, matches stock).
 5. **Fingerprint** — [x] `tran_fp` (silead / sunwave) glue + SPI.
 6. **Cameras** — [x] rear + front working (mirror/colour fixed), rear flash
    working; [x] AF / portrait / manual focus (stock `kdSensorList` order
@@ -178,8 +180,8 @@ Per-build details, logs and the checkpoint table are in
    on the `tran_audio,audio` DT node, build 38), microphone and Bluetooth
    A2DP; [ ] wired headset detection still unverified.
 10. **Sensors / radios** — [x] proximity (auto-rotate), ambient light
-    (auto-brightness), vibration, GPS, mobile data, calls/SMS; [ ] FM radio
-    unverified.
+    (auto-brightness), vibration, GPS, mobile data, calls/SMS; [x] Wi-Fi
+    hotspot / tethering; [ ] FM radio unverified.
 11. **USB OTG** — [x] host mode working (iddig driver + fake typec OTG detect
     + RT9471 OTG boost, builds 39-45; `tran_battery/OTG_CTL` toggle wired).
 
