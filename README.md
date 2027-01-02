@@ -125,15 +125,23 @@ otherwise.
 - [x] GPS
 - [x] Battery percentage / cycle count
 - [x] Basic charging through the MTK PMIC path (USB), battery temperature
-
-### Deferred / open
-
+- [x] USB charging on a PC / hub data port (SDP) — build 61 skips AICL and
+      PE+/PE+20 probing for `STANDARD_HOST` / `CHARGING_HOST`, so the input
+      limit is the DT's `charging_host_charger_current` (1500 mA) and the
+      charger's MIVR loop regulates the port.  A/B checked against the stock
+      kernel on the same PC -> hub -> cable: identical `setting` line
+      (`1500 1500 type:2 ... aicl:-1`), 0 AICL sweeps, VBUS 4.428 V, steady
+      ~0.6 A / ~2.5 W (the old 0.45 W <-> 1.8 W sawtooth is gone)
 - [x] AC / fast charging — RT9471 driver + BC1.2 detection work (5 V DCP
       charging verified); the 33 W Flash Charge path is TECNO's PCA-RFC TA
       (PE5 + HL7138 divider). Build 60 holds PE5 direct charging in CC/CV:
       peak ~9.3 V / 2.05 A at the TA, ~4.1 A / 4.48 V into the battery
       (~18 W at 73 % SOC), tapering to ~13 W at 76 % SOC.  A/B checked
       against the stock kernel: same curve (stock 16 W at 74 %, 2250 mA cap).
+- [x] Wi-Fi hotspot / tethering (tested on device)
+
+### Deferred / open
+
 - [ ] Wired headset detection / FM radio — not verified yet
 - [ ] Transsion extras: remaining `TRAN_*` drivers, `F2FS_TRAN_GC`, `tran_gc`
 - [ ] Vendor `.ko` modules: align vermagic/CRCs or build in-tree equivalents
