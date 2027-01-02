@@ -37,6 +37,7 @@ and bring-up notes for the individual drivers are in
 | 55 | `37302c8e7` | yes | **First-open VCM click fixed (verified on device)**: added `initdrv_soft()` (ring-control registers only, no `PD` pulse, DAC untouched); `moveAF()` uses it on `need_init` so the lens stays at the position read from the chip; boot-time `Park()` and its retry removed, AF rail still enabled at boot. CI run `53280755615`, artifact `kg8-kernel-55`, sha256 `42bcce3659e9175cfbdc0a20aa7a59627866abeb9fba446556d7562c17b24d43`. |
 | 56 | `3b0ba0464` | yes | Removed the duplicate `lens_actuator_main_af` platform device (the DT `mediatek,camera_af_lens` node already provides it), so `AF_probe()` runs once and `i2c_add_driver()` no longer fails with `-EBUSY`; README split into a short checklist plus this build history. CI run `53283585869`, artifact `kg8-kernel-56`, sha256 `f00e15bee0d320294c07ded6faeef9a193b7d0a9b140ece098995830a727498e`. |
 | 57 | `79b85cf85` | no | Added the HL7138 divider-charger driver (`hl7138.c/h`, from the X663 MT6768 port, adapted to the 4.14 in-tree headers), the missing `charger_class` DPDM/I2C-trans/ADC ops and wrappers, and the `CHARGER_HL7138` Kconfig/Makefile entries. CI run `53293756736`, artifact `kg8-kernel-57`, sha256 `8e5b0de689f72bd27445ba3fcb2697a05068f9ebf85389588b9d80f1414ba270`. |
+| 58 | `d6f2f646b` | no | Added the 33 W Flash Charge stack: `rfc_ta` (I2C TA at 0x1b, CRC8 command protocol), `pca_rfc_ta` (prop_chgalgo TA `pca_ta_rfc` for PE5), `tran_usb_switch` (RFC adapter detect via HL7138 DP/DM, exposes `usb_switch` psy), and `mtk_charger_wakeup()`. CI run `53294644818`, artifact `kg8-kernel-58`, sha256 `8110a3c3fbb0ab2eefe5710d969bfbc92cbf8641d4d3d4e4a64598972b150abc`. |
 
 
 ### Build 36: fuelgauge daemon ABI translation (battery percentage not fully fixed)
@@ -663,3 +664,54 @@ successful link. Not yet device-tested: expected dmesg lines are
 `hl7138_parse_dt`, `hl7138_register_chgdev`, `hl7138_i2c_probe successfully`,
 and `mtk_charger` should stop printing `can't find primary/secondary divider
 charger`. The 33 W path still needs `rfc_ta` + `pca_rfc_ta` (next build 58).
+
+
+### Build 58: RFC TA + PCA RFC TA + usb switch added (pending device test)
+
+Build 58 (commit `d6f2f646b`, CI run `53294644818`, artifact
+`kg8-kernel-58`, sha256
+`8110a3c3fbb0ab2eefe5710d969bfbc92cbf8641d4d3d4e4a64598972b150abc`)
+adds the remaining drivers for the 33 W Flash Charge path on top of build 57's
+HL7138 divider chargers.
+
+Changes:
+
+- `rfc_ta.c` + `rfc_ta.h`: I2C driver for the DTBO `rfc_ta@1b`
+  (`richtek,rfc_ta`) on i2c8.  Speaks the RFC command protocol
+  (`0xa0` VERINFO/FWCODE/MFINFO/DATECODE/PWR_LMT/MAX_VI/MIN_VI/OUT_VI/
+  STATUS/TEMP, `0xb0` OUT_CTRL, `0xb1` MODE, `0xb2` SET_VI, `0xb3` WDT) with
+  CRC8 (poly `0x07`).  Before each I2C transfer it calls
+  `charger_dev_i2c_trans(primary_divider_chg, true/false)` so the HL7138
+  switches its GPP/DP-DM pins into I2C mode, and checks the `charger` psy
+  ONLINE before talking.  Exposes read/write helpers to `pca_rfc_ta`.
+- `pca_rfc_ta.c`: platform driver for the stock `pca_rfc_ta`
+  (`richtek,pca_rfc_ta`) node.  Registers a `prop_chgalgo` TA named
+  `pca_ta_rfc` (matching stock DT `mtk_pe50` `support_ta = "pca_ta_pps",
+  "pca_ta_rfc"`).  Authentication requires `usb_switch` psy ONLINE, then
+  reads MFINFO (sends 5.5 V/2.2 A if `ABCDIP33`), FWCODE, min/max voltage,
+  max current, power limit and max power duration; implements
+  `enable_charging`, `set_cap`, `get_measure_cap`, `get_temperature`,
+  `get_status`, `is_cc`, `send_hardreset`, `enable_wdt`, `set_wdt` and
+  `sync_vta`.  Probe defers until `rfc_ta` is ready.
+- `tran_usb_switch.c`: platform driver for the stock `usb_switch` node
+  (`tran,usb_switch`, `switch_built_in_ic`).  Detects the RFC adapter through
+  HL7138 `set_dp_dm`/`get_dp_dm` (`DPDM_CTRL_0V/3.3V` pulse sequence) and
+  exposes the `usb_switch` power_supply with ONLINE (RFC detected) and
+  TECHNOLOGY.  Adapted to this tree's `charger` psy, which reports
+  `POWER_SUPPLY_PROP_CHARGE_TYPE` (not `TYPE`) and has no TECHNOLOGY setter.
+  On RFC detection it calls `mtk_charger_wakeup()` to wake the charger
+  manager.
+- `mtk_charger.c` / `mtk_charger_intf.h`: added and exported
+  `mtk_charger_wakeup()`.
+- Kconfig/Makefile: `TRAN_CHARGER_USB_SWITCH`, `RFC_TA` (the defconfig
+  already had `CONFIG_RFC_TA=y`), and `pca_rfc_ta.o` under
+  `CONFIG_RT_PROP_CHGALGO`.
+
+CI log confirms `mtk_charger.o`, `tran_usb_switch.o`, `rfc_ta.o` and
+`pca_rfc_ta.o` all compile and link.  Not yet device-tested.  Expected dmesg
+on plugging the stock 33 W charger: `tran_usb_switch_probe`, `rfc_ta probed
+successfully`, `pca_rfc_ta registered successfully`, `hl7138_set_dp_dm`
+during RFC detection, `pca_rfc_authenticate_ta` / `RFC auth ok`, and the PE5
+algo (`[PCA]dv2_init_algo`) selecting `pca_ta_rfc`.  Build 57
+(`kg8-kernel-57`) is kept as the HL7138-only checkpoint if isolation is
+needed.
