@@ -29,7 +29,18 @@ enum adc_channel {
 	ADC_CHANNEL_TS,
 	ADC_CHANNEL_TBAT,
 	ADC_CHANNEL_VOUT,
+	ADC_CHANNEL_TSBUS,
 	ADC_CHANNEL_MAX,
+};
+
+enum dpdm_ctrl_status {
+	DPDM_CTRL_HZ,
+	DPDM_CTRL_0V,
+	DPDM_CTRL_0_6V,
+	DPDM_CTRL_3_3V,
+	DPDM_CTRL_DP_HZ_DM_HZ,
+	DPDM_CTRL_DP_0_6_DM_HZ,
+	DPDM_CTRL_DP_3_3_DM_0_6,
 };
 
 struct charger_properties {
@@ -121,6 +132,15 @@ struct charger_ops {
 	int (*kick_direct_charging_wdt)(struct charger_device *dev);
 	int (*set_direct_charging_ibusoc)(struct charger_device *dev, u32 uA);
 	int (*set_direct_charging_vbusov)(struct charger_device *dev, u32 uV);
+	int (*set_direct_charging_ibatoc)(struct charger_device *dev, u32 uA);
+	int (*set_direct_charging_vbatov)(struct charger_device *dev, u32 uV);
+	int (*set_direct_charging_vbatov_alarm)(struct charger_device *dev, u32 uV);
+	int (*reset_direct_charging_vbatov_alarm)(struct charger_device *dev);
+	int (*set_direct_charging_vbusov_alarm)(struct charger_device *dev, u32 uV);
+	int (*reset_direct_charging_vbusov_alarm)(struct charger_device *dev);
+	int (*is_direct_charging_vbuslowerr)(struct charger_device *dev, bool *err);
+	int (*init_direct_charging_chip)(struct charger_device *dev);
+	int (*is_direct_charging_vbushigerr)(struct charger_device *dev, bool *err);
 
 	int (*set_ibusocp)(struct charger_device *dev, u32 uA);
 	int (*set_vbusovp)(struct charger_device *dev, u32 uV);
@@ -131,6 +151,13 @@ struct charger_ops {
 	int (*set_vbusovp_alarm)(struct charger_device *dev, u32 uV);
 	int (*reset_vbusovp_alarm)(struct charger_device *dev);
 	int (*is_vbuslowerr)(struct charger_device *dev, bool *err);
+	int (*is_vbushigerr)(struct charger_device *dev, bool *err);
+	int (*set_dp_dm)(struct charger_device *dev,
+			 enum dpdm_ctrl_status dp_status,
+			 enum dpdm_ctrl_status dm_status);
+	int (*get_dp_dm)(struct charger_device *dev, bool dp);
+	int (*i2c_trans)(struct charger_device *dev, bool high);
+	int (*cp_rfc_detect)(struct charger_device *dev, bool *is_rfc_ta);
 	int (*init_chip)(struct charger_device *dev);
 	int (*enable_auto_trans)(struct charger_device *dev, bool en);
 	int (*set_auto_trans)(struct charger_device *dev, u32 uV, bool en);
@@ -158,6 +185,7 @@ struct charger_ops {
 
 	int (*get_adc)(struct charger_device *dev, enum adc_channel chan,
 		       int *min, int *max);
+	int (*init_adc)(struct charger_device *dev, bool en);
 	int (*get_adc_accuracy)(struct charger_device *dev,
 				enum adc_channel chan, int *min, int *max);
 	int (*get_vbus_adc)(struct charger_device *dev, u32 *vbus);
@@ -182,6 +210,7 @@ struct charger_ops {
     int (*hvdcp_can_enabled)(struct charger_device *dev, bool *en);
 #endif /*OPLUS_FEATURE_CHG_BASIC*/
 	int (*enable_hz)(struct charger_device *dev, bool en);
+	int (*soft_reset)(struct charger_device *dev);
 
 	int (*enable_bleed_discharge)(struct charger_device *dev, bool en);
 };
@@ -337,6 +366,16 @@ extern int charger_dev_set_vbusovp_alarm(struct charger_device *chg_dev,
 					 u32 uV);
 extern int charger_dev_reset_vbusovp_alarm(struct charger_device *chg_dev);
 extern int charger_dev_is_vbuslowerr(struct charger_device *chg_dev, bool *err);
+extern int charger_dev_is_vbushigerr(struct charger_device *chg_dev, bool *err);
+extern int charger_dev_set_dp_dm(struct charger_device *chg_dev,
+				 enum dpdm_ctrl_status dp_status,
+				 enum dpdm_ctrl_status dm_status);
+extern int charger_dev_get_dp_dm(struct charger_device *chg_dev, bool dp);
+extern int charger_dev_i2c_trans(struct charger_device *chg_dev, bool high);
+extern int charger_dev_soft_reset(struct charger_device *chg_dev);
+extern int charger_dev_cp_rfc_detect(struct charger_device *chg_dev,
+				     bool *is_rfc_ta);
+extern int charger_dev_init_adc(struct charger_device *chg_dev, bool en);
 extern int charger_dev_init_chip(struct charger_device *chg_dev);
 extern int charger_dev_enable_auto_trans(struct charger_device *chg_dev,
 					 bool en);

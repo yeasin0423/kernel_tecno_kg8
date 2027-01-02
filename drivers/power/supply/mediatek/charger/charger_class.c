@@ -596,6 +596,71 @@ int charger_dev_is_vbuslowerr(struct charger_device *chg_dev, bool *err)
 }
 EXPORT_SYMBOL(charger_dev_is_vbuslowerr);
 
+int charger_dev_is_vbushigerr(struct charger_device *chg_dev, bool *err)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->is_vbushigerr)
+		return chg_dev->ops->is_vbushigerr(chg_dev, err);
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_is_vbushigerr);
+
+int charger_dev_set_dp_dm(struct charger_device *chg_dev,
+			  enum dpdm_ctrl_status dp_status,
+			  enum dpdm_ctrl_status dm_status)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->set_dp_dm)
+		return chg_dev->ops->set_dp_dm(chg_dev, dp_status, dm_status);
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_set_dp_dm);
+
+int charger_dev_get_dp_dm(struct charger_device *chg_dev, bool dp)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_dp_dm)
+		return chg_dev->ops->get_dp_dm(chg_dev, dp);
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_dp_dm);
+
+int charger_dev_i2c_trans(struct charger_device *chg_dev, bool high)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->i2c_trans)
+		return chg_dev->ops->i2c_trans(chg_dev, high);
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_i2c_trans);
+
+int charger_dev_soft_reset(struct charger_device *chg_dev)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->soft_reset)
+		return chg_dev->ops->soft_reset(chg_dev);
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_soft_reset);
+
+int charger_dev_cp_rfc_detect(struct charger_device *chg_dev, bool *is_rfc_ta)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->cp_rfc_detect)
+		return chg_dev->ops->cp_rfc_detect(chg_dev, is_rfc_ta);
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_cp_rfc_detect);
+
+int charger_dev_init_adc(struct charger_device *chg_dev, bool en)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->init_adc)
+		return chg_dev->ops->init_adc(chg_dev, en);
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_init_adc);
+
 int charger_dev_init_chip(struct charger_device *chg_dev)
 {
 	if (chg_dev != NULL && chg_dev->ops != NULL &&

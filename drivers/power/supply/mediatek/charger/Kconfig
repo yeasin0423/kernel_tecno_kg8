@@ -261,3 +261,10 @@ config CHARGER_MM8013
 	  Say Y to enable
 	  mm8013 driver.
 	  Set to Yes if MM8013 is used.
+
+config CHARGER_HL7138
+	bool "Halo Micro HL7138 Divider Charger Driver"
+	default n
+	depends on MTK_CHARGER
+	help
+	  Say Yes to enable the stock HL7138 divider charger driver.
