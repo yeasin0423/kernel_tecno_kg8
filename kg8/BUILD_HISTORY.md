@@ -39,6 +39,7 @@ and bring-up notes for the individual drivers are in
 | 57 | `79b85cf85` | no | Added the HL7138 divider-charger driver (`hl7138.c/h`, from the X663 MT6768 port, adapted to the 4.14 in-tree headers), the missing `charger_class` DPDM/I2C-trans/ADC ops and wrappers, and the `CHARGER_HL7138` Kconfig/Makefile entries. CI run `53293756736`, artifact `kg8-kernel-57`, sha256 `8e5b0de689f72bd27445ba3fcb2697a05068f9ebf85389588b9d80f1414ba270`. |
 | 58 | `d6f2f646b` | no | Added the 33 W Flash Charge stack: `rfc_ta` (I2C TA at 0x1b, CRC8 command protocol), `pca_rfc_ta` (prop_chgalgo TA `pca_ta_rfc` for PE5), `tran_usb_switch` (RFC adapter detect via HL7138 DP/DM, exposes `usb_switch` psy), and `mtk_charger_wakeup()`. CI run `53294644818`, artifact `kg8-kernel-58`, sha256 `8110a3c3fbb0ab2eefe5710d969bfbc92cbf8641d4d3d4e4a64598972b150abc`. |
 | 59 | `c7969b6db` | no | Build 59 fixes from build 58 logs: added `hl7138` `.enable` op (so `pca_mtk_chg` can enable the divider charger), added `rt9471` `.enable_hz` op (PE5 needs swchg HZ), and moved `tran_usb_switch` RFC detection from the atomic power_supply notifier into a workqueue (fixes RCU warning from I2C in atomic context). CI run `53297816407`, artifact `kg8-kernel-59`, sha256 `a1e4a20b7672e16c5e15377a0c6daeb2ba66411ad4822310673fa887f0f5cc0c`. |
+| 60 | `4acff96bc` | no | Build 60 fixes from build 59 logs: added an RT9471 VSYS ADC fallback in `pca_mtk_chg` (uses HL7138 VOUT / battery voltage, since RT9471 has no ADC) so PE5 CC/CV no longer aborts on `get vsys fail(-524)`, and made `pca_rfc_ta` wait up to 250 ms for `usb_switch` RFC detection so PE5 starts immediately instead of after a 15 s PE20 attempt. CI run `53300749052`, artifact `kg8-kernel-60`, sha256 `bb1275fc3c0805c9466baa45ceb3e17943a1028841ef4d2eaf17542dbfc9f4e1`. |
 
 
 ### Build 36: fuelgauge daemon ABI translation (battery percentage not fully fixed)
@@ -763,3 +764,41 @@ Expected on plugging the stock 33 W charger: RFC auth ok, `enter PE5.0`,
 `set swchg hz` no longer fails, `hl7138_enable_chg 1`, `en[dvchg] = 1`,
 TA voltage ramps above 5 V, and battery current rises well above the 1.3 A
 5 V limit.  Build 58 remains the fallback checkpoint if needed.
+
+
+### Build 59 device test: PE5 direct charging ramps to 33 W path, then stops on VSYS query
+
+Build 59 logs (`kg8_charge_logs_20270102_185331.zip`) show the full 33 W
+direct-charge path finally working:
+
+- RFC auth ok (`fw=CNAB V=[4000..12000] Imax=3300 pdp=33W`), `enter PE5.0`,
+  `rt9471` enters HZ, `hl7138_enable_chg 1`, `en[master] = 1`.
+- TA ramps to 9.83 V / 2.48 A set (1.85 A measured), VBUS 9.26 V, HL7138
+  IBAT 3.92 A, VBAT 4.48 V — ~17 W into the battery from 75 % SOC.
+- Then in `DV2_ALGO_CC_CV` the algorithm calls
+  `prop_chgalgo_get_adc(pca_swchg, PCA_ADCCHAN_VSYS)`; RT9471 has no ADC,
+  so it returns `-ENOTSUPP` → `get vsys fail(-524)` → `__dv2_stop` and PE5
+  never restarts (`run once(1)`), leaving the phone at 5 V / ~1.2 A.
+- The RCU warning from build 58 is gone (workqueue fix verified).
+- PE5 also started ~15 s after plug because `dv2_is_algo_ready` ran before
+  the usb_switch workqueue finished RFC detection, so PE20/PE+ ran and
+  failed first.
+
+### Build 60: VSYS fallback for RT9471 and faster PE5 entry (pending device test)
+
+Build 60 (commit `4acff96bc`, CI run `53300749052`, artifact
+`kg8-kernel-60`, sha256
+`bb1275fc3c0805c9466baa45ceb3e17943a1028841ef4d2eaf17542dbfc9f4e1`)
+fixes both issues:
+
+- `pca_mtk_chg.c`: for `MTK_CHGTYP_SWCHG` + `ADC_CHANNEL_VSYS`, if the
+  charger returns `-ENOTSUPP`, read `ADC_CHANNEL_VOUT` from
+  `primary_divider_chg` (HL7138) or fall back to
+  `battery_get_bat_voltage()` (converted to uV).  This keeps PE5 in CC/CV
+  instead of stopping.
+- `pca_rfc_ta.c`: `pca_rfc_authenticate_ta()` now polls `usb_switch` ONLINE
+  for up to 250 ms so it catches the workqueue RFC detection on the first
+  PE5 readiness check, skipping the PE20/PE+ 15 s attempt.
+
+Expected: PE5 enters within ~1 s of plug and stays in CC/CV regulating VBAT
+near 4.47 V, with battery current well above 1.3 A until taper.
