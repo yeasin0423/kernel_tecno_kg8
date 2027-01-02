@@ -202,6 +202,29 @@ static int initdrv(void)
 	return i4RetValue;
 }
 
+/*
+ * KG8: park the VCM at boot while the AF rail is powered up, so the first
+ * camera open never power-cycles the driver chip.  The chip's power-on
+ * default is mid-stroke (DAC 512); enabling the rail for the first time
+ * inside AF_Open snapped the lens to 512 and clicked.  Called from the
+ * main lens driver's probe after it has enabled the rail.
+ */
+void DW9800WAF_Park(void)
+{
+	if (g_pstAF_I2Cclient == NULL)
+		return;
+	if (initdrv() != 0) {
+		pr_info("DW9800WAF park: initdrv failed\n");
+		return;
+	}
+	g_kg8_hw_pos = KG8_POS_MARGIN;
+	g_u4TargetPosition = KG8_POS_MARGIN;
+	g_u4CurrPosition = KG8_POS_MARGIN;
+	g_vcm_initialized = true;
+	g_vcm_rail_off_count = g_kg8_af_rail_off_count;
+	pr_info("DW9800WAF parked at %d\n", KG8_POS_MARGIN);
+}
+EXPORT_SYMBOL(DW9800WAF_Park);
 
 static int kg8_move_smooth(unsigned long a_u4Position)
 {

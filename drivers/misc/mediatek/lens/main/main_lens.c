@@ -1132,6 +1132,8 @@ static inline void Unregister_AF_CharDrv(void)
 
 /* //////////////////////////////////////////////////////////////////// */
 
+extern void DW9800WAF_Park(void);
+
 static int AF_i2c_probe(struct i2c_client *client,
 			const struct i2c_device_id *id);
 static int AF_i2c_remove(struct i2c_client *client);
@@ -1182,6 +1184,21 @@ static int AF_i2c_probe(struct i2c_client *client,
 	}
 
 	spin_lock_init(&g_AF_SpinLock);
+
+	/*
+	 * KG8: power the AF rail and park the VCM at boot, so the first
+	 * camera open does not power-cycle the driver chip (audible click).
+	 */
+#if !defined(CONFIG_MTK_LEGACY)
+	AFRegulatorCtrl(0);
+	AFRegulatorCtrl(1);
+	if (g_regVCAMAFEn) {
+		DW9800WAF_SetI2Cclient(client, &g_AF_SpinLock,
+					&g_s4AF_Opened);
+		msleep(10);
+		DW9800WAF_Park();
+	}
+#endif
 
 	LOG_INF("Attached!!\n");
 
