@@ -36,6 +36,7 @@ and bring-up notes for the individual drivers are in
 | 54 | `3ee3f5a96` | yes | Boot park retried; enumerated USB port classified as USB; click still audible on first open. |
 | 55 | `37302c8e7` | yes | **First-open VCM click fixed (verified on device)**: added `initdrv_soft()` (ring-control registers only, no `PD` pulse, DAC untouched); `moveAF()` uses it on `need_init` so the lens stays at the position read from the chip; boot-time `Park()` and its retry removed, AF rail still enabled at boot. CI run `53280755615`, artifact `kg8-kernel-55`, sha256 `42bcce3659e9175cfbdc0a20aa7a59627866abeb9fba446556d7562c17b24d43`. |
 | 56 | `3b0ba0464` | yes | Removed the duplicate `lens_actuator_main_af` platform device (the DT `mediatek,camera_af_lens` node already provides it), so `AF_probe()` runs once and `i2c_add_driver()` no longer fails with `-EBUSY`; README split into a short checklist plus this build history. CI run `53283585869`, artifact `kg8-kernel-56`, sha256 `f00e15bee0d320294c07ded6faeef9a193b7d0a9b140ece098995830a727498e`. |
+| 57 | `79b85cf85` | no | Added the HL7138 divider-charger driver (`hl7138.c/h`, from the X663 MT6768 port, adapted to the 4.14 in-tree headers), the missing `charger_class` DPDM/I2C-trans/ADC ops and wrappers, and the `CHARGER_HL7138` Kconfig/Makefile entries. CI run `53293756736`, artifact `kg8-kernel-57`, sha256 `8e5b0de689f72bd27445ba3fcb2697a05068f9ebf85389588b9d80f1414ba270`. |
 
 
 ### Build 36: fuelgauge daemon ABI translation (battery percentage not fully fixed)
@@ -625,3 +626,40 @@ Interpretation (facts vs hypothesis):
 Next: add the HL7138 divider-charger driver first (build 57) and verify the
 chips probe on i2c8, then add `rfc_ta` + `pca_rfc_ta` for the PE5 direct
 charge path (build 58) and re-test with the same collector.
+
+
+### Build 57: HL7138 divider charger driver added (pending device test)
+
+Build 57 (commit `79b85cf85`, CI run `53293756736`, artifact
+`kg8-kernel-57`, sha256
+`8e5b0de689f72bd27445ba3fcb2697a05068f9ebf85389588b9d80f1414ba270`)
+adds the missing HL7138 dual divider-charger driver so the stock DT nodes on
+i2c8 (`hl7138_slave@5d`, `hl7138_master@6f`, `hl7138_master@55`) can probe and
+register `primary_divider_chg` / `secondary_divider_chg`.
+
+Changes:
+
+- `drivers/power/supply/mediatek/charger/hl7138.c` + `hl7138.h` (driver
+  version `1.0.7_MTK`), ported from the X663 MT6768 4.19 tree to this 4.14
+  tree: include path changed to `<mt-plat/charger_class.h>`, `pm_wakeup.h` /
+  `wait.h` added, and the 4.14-missing `of_property_read_u8()` replaced with
+  `of_property_read_u8_array()`.
+- `drivers/misc/mediatek/include/mt-plat/charger_class.h`: added
+  `ADC_CHANNEL_TSBUS`, `enum dpdm_ctrl_status`, and the `charger_ops` hooks
+  used by HL7138 (`set_dp_dm`, `get_dp_dm`, `i2c_trans`, `is_vbushigerr`,
+  `cp_rfc_detect`, `init_adc`, `soft_reset`, and the direct-charging
+  ibatoc/vbatov/alarm hooks).
+- `charger_class.c`: added `charger_dev_set_dp_dm()`,
+  `charger_dev_get_dp_dm()`, `charger_dev_i2c_trans()`,
+  `charger_dev_soft_reset()`, `charger_dev_cp_rfc_detect()`,
+  `charger_dev_init_adc()` and `charger_dev_is_vbushigerr()`.
+- Kconfig: added the missing `CHARGER_HL7138` symbol (the defconfig already
+  had `CONFIG_CHARGER_HL7138=y`, but without a Kconfig entry it was silently
+  dropped); Makefile builds `hl7138.o` when enabled.
+
+CI log confirms `CC drivers/power/supply/mediatek/charger/hl7138.o` and a
+successful link. Not yet device-tested: expected dmesg lines are
+`hl7138_i2c_probe(1.0.7_MTK)`, `hl7138_check_devinfo rev(...) type(...)`,
+`hl7138_parse_dt`, `hl7138_register_chgdev`, `hl7138_i2c_probe successfully`,
+and `mtk_charger` should stop printing `can't find primary/secondary divider
+charger`. The 33 W path still needs `rfc_ta` + `pca_rfc_ta` (next build 58).
