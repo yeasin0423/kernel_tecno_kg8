@@ -6,6 +6,7 @@
  */
 
 #include <linux/device.h>
+#include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -50,6 +51,20 @@ static bool pca_get_rfc_switch_status(void)
 	return ret == 0 && val.intval != 0;
 }
 
+static bool pca_rfc_wait_switch_online(void)
+{
+	int i;
+
+	/* usb_switch detection runs in a workqueue; give it a moment */
+	for (i = 0; i < 6; i++) {
+		if (pca_get_rfc_switch_status())
+			return true;
+		if (i < 5)
+			msleep(50);
+	}
+	return false;
+}
+
 static int pca_rfc_authenticate_ta(struct prop_chgalgo_device *pca,
 				   struct prop_chgalgo_ta_auth_data *data)
 {
@@ -62,7 +77,7 @@ static int pca_rfc_authenticate_ta(struct prop_chgalgo_device *pca,
 	if (!info || !data)
 		return -EINVAL;
 
-	if (!pca_get_rfc_switch_status())
+	if (!pca_rfc_wait_switch_online())
 		return -EINVAL;
 
 	if (!rfc_ta_is_ready())

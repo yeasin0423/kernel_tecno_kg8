@@ -249,6 +249,22 @@ static int pca_mtk_chg_get_adc(struct prop_chgalgo_device *pca,
 			ret = charger_dev_get_adc(
 				info->chgdev[MTK_CHGTYP_DVCHG], _chan, min,
 				max);
+		} else if (chgtyp == MTK_CHGTYP_SWCHG &&
+			   _chan == ADC_CHANNEL_VSYS) {
+			/*
+			 * RT9471 has no ADC; use the divider charger's VOUT
+			 * (system rail) or fall back to battery voltage.
+			 */
+			if (info->chgdev[MTK_CHGTYP_DVCHG])
+				ret = charger_dev_get_adc(
+					info->chgdev[MTK_CHGTYP_DVCHG],
+					ADC_CHANNEL_VOUT, min, max);
+			if (ret < 0) {
+				*max = battery_get_bat_voltage() * 1000;
+				if (min != max)
+					*min = *max;
+				ret = 0;
+			}
 		}
 	}
 	if (ret < 0)
