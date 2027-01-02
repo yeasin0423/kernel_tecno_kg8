@@ -203,6 +203,29 @@ static int initdrv(void)
 }
 
 /*
+ * KG8: soft initialisation for a chip that is already powered (the AF rail
+ * is enabled at boot).  Never touch PD here: pulsing PD releases the VCM
+ * and the lens springs back with an audible click.  Only program the ring
+ * control registers and leave the current DAC value alone.
+ */
+static int initdrv_soft(void)
+{
+	int ret;
+	char cmds[3][2] = {
+		{0x02, 0x02}, {0x06, 0x40}, {0x07, 0x60},
+	};
+	int i;
+
+	for (i = 0; i < 3; i++) {
+		ret = i2c_master_send(g_pstAF_I2Cclient, cmds[i], 2);
+		if (ret < 0)
+			return -1;
+		udelay(100);
+	}
+	return 0;
+}
+
+/*
  * KG8: park the VCM at boot while the AF rail is powered up, so the first
  * camera open never power-cycles the driver chip.  The chip's power-on
  * default is mid-stroke (DAC 512); enabling the rail for the first time
@@ -311,11 +334,19 @@ static inline int moveAF(unsigned long a_u4Position)
 			g_kg8_hw_pos = KG8_HW_POS_UNKNOWN;
 
 		if (need_init) {
-			initdrv();
-			/* initdrv preset the DAC to KG8_POS_MARGIN */
-			g_kg8_hw_pos = KG8_POS_MARGIN;
-			g_vcm_initialized = true;
-			g_vcm_rail_off_count = g_kg8_af_rail_off_count;
+			/*
+			 * KG8: the rail has been powered since boot, so the chip
+			 * is already active at the DAC value we just read.  Use
+			 * the soft init (no PD pulse, no DAC change) so the
+			 * lens does not move and no click is produced.
+			 */
+			if (initdrv_soft() == 0) {
+				g_vcm_initialized = true;
+				g_vcm_rail_off_count =
+					g_kg8_af_rail_off_count;
+			} else {
+				LOG_INF("soft init failed\n");
+			}
 		}
 
 		/*
