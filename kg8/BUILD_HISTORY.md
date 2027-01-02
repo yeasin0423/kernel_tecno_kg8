@@ -38,6 +38,7 @@ and bring-up notes for the individual drivers are in
 | 56 | `3b0ba0464` | yes | Removed the duplicate `lens_actuator_main_af` platform device (the DT `mediatek,camera_af_lens` node already provides it), so `AF_probe()` runs once and `i2c_add_driver()` no longer fails with `-EBUSY`; README split into a short checklist plus this build history. CI run `53283585869`, artifact `kg8-kernel-56`, sha256 `f00e15bee0d320294c07ded6faeef9a193b7d0a9b140ece098995830a727498e`. |
 | 57 | `79b85cf85` | no | Added the HL7138 divider-charger driver (`hl7138.c/h`, from the X663 MT6768 port, adapted to the 4.14 in-tree headers), the missing `charger_class` DPDM/I2C-trans/ADC ops and wrappers, and the `CHARGER_HL7138` Kconfig/Makefile entries. CI run `53293756736`, artifact `kg8-kernel-57`, sha256 `8e5b0de689f72bd27445ba3fcb2697a05068f9ebf85389588b9d80f1414ba270`. |
 | 58 | `d6f2f646b` | no | Added the 33 W Flash Charge stack: `rfc_ta` (I2C TA at 0x1b, CRC8 command protocol), `pca_rfc_ta` (prop_chgalgo TA `pca_ta_rfc` for PE5), `tran_usb_switch` (RFC adapter detect via HL7138 DP/DM, exposes `usb_switch` psy), and `mtk_charger_wakeup()`. CI run `53294644818`, artifact `kg8-kernel-58`, sha256 `8110a3c3fbb0ab2eefe5710d969bfbc92cbf8641d4d3d4e4a64598972b150abc`. |
+| 59 | `c7969b6db` | no | Build 59 fixes from build 58 logs: added `hl7138` `.enable` op (so `pca_mtk_chg` can enable the divider charger), added `rt9471` `.enable_hz` op (PE5 needs swchg HZ), and moved `tran_usb_switch` RFC detection from the atomic power_supply notifier into a workqueue (fixes RCU warning from I2C in atomic context). CI run `53297816407`, artifact `kg8-kernel-59`, sha256 `a1e4a20b7672e16c5e15377a0c6daeb2ba66411ad4822310673fa887f0f5cc0c`. |
 
 
 ### Build 36: fuelgauge daemon ABI translation (battery percentage not fully fixed)
@@ -715,3 +716,50 @@ during RFC detection, `pca_rfc_authenticate_ta` / `RFC auth ok`, and the PE5
 algo (`[PCA]dv2_init_algo`) selecting `pca_ta_rfc`.  Build 57
 (`kg8-kernel-57`) is kept as the HL7138-only checkpoint if isolation is
 needed.
+
+
+### Build 58 device test: RFC TA authenticates, PE5 starts, but direct charging aborts
+
+Build 58 logs (`kg8_charge_logs_20270102_182507.zip`) confirm the new stack
+works up to PE5 start:
+
+- `hl7138 8-0055` probes as `rev(0x01), type(standalone)` and registers
+  `primary_divider_chg`; `8-005d` and `8-006f` are not populated and fail
+  probe with `-121` (expected on this board, only one divider chip present).
+- `rfc_ta 8-001b` probes, `pca_rfc_ta` registers `pca_ta_rfc`, and
+  `pca_dv2_algo` finds `pca_ta_rfc` from the stock DT `support_ta` list.
+- On plugging the stock 33 W charger: `usb_switch` goes online (RFC adapter
+  detected via HL7138 DP/DM), `pca_rfc_authenticate_ta` succeeds
+  (`RFC auth ok: fw=CNAB V=[4000..12000] Imax=3300 pdp=33W dur=1200s`),
+  `enter PE5.0`, PE5 stops PE20/PE+, and `dv2_start_algo` runs.
+- PE5 then aborted in `__dv2_algo_init_with_ta_cv` at
+  `set swchg hz fail(-524)` (`-ENOTSUPP`): `rt9471` `charger_ops` had no
+  `.enable_hz`.  `pca_mtk_chg_enable_charging()` also calls
+  `charger_dev_enable()`, while `hl7138` only provided
+  `.enable_direct_charging`, so the divider enable would have failed next.
+- Boot log also showed an RCU warning from `hl7138_rfc_reset` called via
+  `tran_usb_switch` notifier in atomic context (I2C sleep in
+  `power_supply_changed_work`).
+- Charging stayed at 5 V / ~1.2 A on RT9471 after PE5 aborted.
+
+### Build 59: fix PE5 enable ops and defer usb switch I2C (pending device test)
+
+Build 59 (commit `c7969b6db`, CI run `53297816407`, artifact
+`kg8-kernel-59`, sha256
+`a1e4a20b7672e16c5e15377a0c6daeb2ba66411ad4822310673fa887f0f5cc0c`)
+makes the minimal fixes to let PE5 direct charging proceed:
+
+- `hl7138.c`: added `.enable = hl7138_enable_chg` alongside
+  `.enable_direct_charging`, so `prop_chgalgo_enable_charging()` on
+  `primary_divider_chg` works.
+- `rt9471.c`: added `rt9471_enable_hz_dev()` and `.enable_hz`, so
+  `prop_chgalgo_enable_hz(pca_swchg, ...)` can put RT9471 in high-impedance
+  mode while the divider charger runs.
+- `tran_usb_switch.c`: the power_supply notifier now only schedules a
+  workqueue; RFC DP/DM detection runs in process context, removing the
+  atomic-context I2C warning.
+
+Expected on plugging the stock 33 W charger: RFC auth ok, `enter PE5.0`,
+`set swchg hz` no longer fails, `hl7138_enable_chg 1`, `en[dvchg] = 1`,
+TA voltage ramps above 5 V, and battery current rises well above the 1.3 A
+5 V limit.  Build 58 remains the fallback checkpoint if needed.

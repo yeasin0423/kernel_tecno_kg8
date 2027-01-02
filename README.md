@@ -130,9 +130,10 @@ otherwise.
 
 - [ ] AC / fast charging — RT9471 driver + BC1.2 detection work (5 V DCP
       charging verified); the 33 W Flash Charge path is TECNO's PCA-RFC TA
-      (PE5 + dual HL7138 dividers). Build 57 adds the HL7138 divider driver
-      and build 58 adds `rfc_ta`, `pca_rfc_ta` and `usb_switch`; both are
-      built but pending device testing.
+      (PE5 + HL7138 divider). Build 58 authenticates the stock 33 W adapter
+      (`fw=CNAB`, 33 W) and reaches PE5 start, but PE5 aborted because
+      `rt9471`/`hl7138` were missing charger ops. Build 59 adds those ops and
+      defers usb-switch I2C to a workqueue; pending device test.
 - [ ] Wired headset detection / FM radio — not verified yet
 - [ ] Transsion extras: remaining `TRAN_*` drivers, `F2FS_TRAN_GC`, `tran_gc`
 - [ ] Vendor `.ko` modules: align vermagic/CRCs or build in-tree equivalents
