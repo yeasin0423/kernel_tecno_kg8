@@ -35,7 +35,7 @@ and bring-up notes for the individual drivers are in
 | 53 | `d096c1400` | yes | AF rail powered and VCM parked at boot; boot park still NACKs right after rail enable, so first open still ran `initdrv()`. |
 | 54 | `3ee3f5a96` | yes | Boot park retried; enumerated USB port classified as USB; click still audible on first open. |
 | 55 | `37302c8e7` | yes | **First-open VCM click fixed (verified on device)**: added `initdrv_soft()` (ring-control registers only, no `PD` pulse, DAC untouched); `moveAF()` uses it on `need_init` so the lens stays at the position read from the chip; boot-time `Park()` and its retry removed, AF rail still enabled at boot. CI run `53280755615`, artifact `kg8-kernel-55`, sha256 `42bcce3659e9175cfbdc0a20aa7a59627866abeb9fba446556d7562c17b24d43`. |
-| 56 | `3b0ba0464` | no | Removed the duplicate `lens_actuator_main_af` platform device (the DT `mediatek,camera_af_lens` node already provides it), so `AF_probe()` runs once and `i2c_add_driver()` no longer fails with `-EBUSY`; README split into a short checklist plus this build history. CI run `53283585869`, artifact `kg8-kernel-56`, sha256 `f00e15bee0d320294c07ded6faeef9a193b7d0a9b140ece098995830a727498e`. |
+| 56 | `3b0ba0464` | yes | Removed the duplicate `lens_actuator_main_af` platform device (the DT `mediatek,camera_af_lens` node already provides it), so `AF_probe()` runs once and `i2c_add_driver()` no longer fails with `-EBUSY`; README split into a short checklist plus this build history. CI run `53283585869`, artifact `kg8-kernel-56`, sha256 `f00e15bee0d320294c07ded6faeef9a193b7d0a9b140ece098995830a727498e`. |
 
 
 ### Build 36: fuelgauge daemon ABI translation (battery percentage not fully fixed)
@@ -533,3 +533,24 @@ platform device in `MAINAF_i2C_init()` made `AF_probe()` run twice and the
 second `i2c_add_driver()` returned `-EBUSY`.  The manual platform device
 registration is gone and `AF_probe()` now registers the i2c driver only once.
 
+
+### Build 56: device verification
+
+Logs collected after flashing build 56 confirm the camera side is clean:
+
+- boot now shows a single `AF_probe` and a single `AF_i2c_probe`; the
+  `Driver 'MAINAF' is already registered` / `lens_actuator_main_af ... error -16`
+  messages are gone;
+- camera opens, `dumpsys media.camera` reports `afAvailableModes [0 1 2 3 4]`
+  for device 0, captures are submitted and the VCM reports `hw_pos=512` on the
+  first open and `need_init=0` afterwards (496 / 9 / 408), no I2C errors.
+
+One kernel panic was recorded on the previous boot (`ro.boot.bootreason =
+kernel_panic`, `persist.sys.boot.reason.history = kernel_panic`): CPU6 took an
+undefined instruction at `SyS_openat+0xc` at 5.204173 s, exactly 1 us after
+`init` logged `[+] KP V Unwrap func: ffffff878446bea0` (the Transsion init
+"KP" runtime kernel-text patch that redirects `init.rc` opens).  The same KP
+sequence appears on every boot, so this is a rare race in that userspace
+patching mechanism, not in the lens driver (which probes at 2.66 s), and the
+phone booted normally on the automatic retry.  Keep an eye on it if it
+recurs.

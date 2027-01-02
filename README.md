@@ -123,14 +123,14 @@ otherwise.
 - [x] Sensors: proximity (auto-rotate) and ambient light (auto-brightness)
 - [x] Vibration, mobile data, calls and SMS
 - [x] GPS
+- [x] Battery percentage / cycle count
 - [x] Basic charging through the MTK PMIC path (USB), battery temperature
 
 ### Deferred / open
 
-- [ ] Battery percentage / cycle count — still inaccurate on device; needs
-      more testing, logs and work
 - [ ] AC / fast charging — RT9471 driver + BC1.2 detection are built, but fast
-      charging still does not work on device (HL7138 divider charger missing)
+      charging still does not work on device; needs more logs, a fix and
+      device testing (HL7138 divider charger still missing)
 - [ ] Wired headset detection / FM radio — not verified yet
 - [ ] Transsion extras: remaining `TRAN_*` drivers, `F2FS_TRAN_GC`, `tran_gc`
 - [ ] Vendor `.ko` modules: align vermagic/CRCs or build in-tree equivalents

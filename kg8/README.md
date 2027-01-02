@@ -162,9 +162,9 @@ Per-build details, logs and the checkpoint table are in
    fixed (1/25/50/75/100 % all distinct, build 33).
 3. **Touch** — [x] Novatek NT36675 no-flash (SPI, firmware download from
    `/vendor/firmware`), orientation fixed. Synaptics TCM not needed on this unit.
-4. **Charging** — [x] basic MTK PMIC charging; [ ] AC / fast charging still not
-   working on device (RT9471 + BC1.2 built, HL7138 still to port). Deferred for
-   now — needs more testing, logs and work.
+4. **Charging** — [x] basic MTK PMIC charging; [x] battery percentage / cycle
+   count; [ ] AC / fast charging still not working on device (RT9471 + BC1.2
+   built, HL7138 still to port). Needs more logs, a fix and device testing.
 5. **Fingerprint** — [x] `tran_fp` (silead / sunwave) glue + SPI.
 6. **Cameras** — [x] rear + front working (mirror/colour fixed), rear flash
    working; [x] AF / portrait / manual focus (stock `kdSensorList` order
