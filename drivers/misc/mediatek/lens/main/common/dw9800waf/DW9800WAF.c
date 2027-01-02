@@ -211,10 +211,20 @@ static int initdrv(void)
  */
 void DW9800WAF_Park(void)
 {
+	int i, ret = -1;
+
 	if (g_pstAF_I2Cclient == NULL)
 		return;
-	if (initdrv() != 0) {
-		pr_info("DW9800WAF park: initdrv failed\n");
+	/* the chip may still be coming out of reset right after the rail is
+	 * enabled; retry a few times before giving up */
+	for (i = 0; i < 10; i++) {
+		ret = initdrv();
+		if (ret == 0)
+			break;
+		msleep(20);
+	}
+	if (ret != 0) {
+		pr_info("DW9800WAF park: initdrv failed after %d tries\n", i);
 		return;
 	}
 	g_kg8_hw_pos = KG8_POS_MARGIN;
@@ -222,9 +232,15 @@ void DW9800WAF_Park(void)
 	g_u4CurrPosition = KG8_POS_MARGIN;
 	g_vcm_initialized = true;
 	g_vcm_rail_off_count = g_kg8_af_rail_off_count;
-	pr_info("DW9800WAF parked at %d\n", KG8_POS_MARGIN);
+	pr_info("DW9800WAF parked at %d (try %d)\n", KG8_POS_MARGIN, i + 1);
 }
 EXPORT_SYMBOL(DW9800WAF_Park);
+
+bool DW9800WAF_Parked(void)
+{
+	return g_vcm_initialized;
+}
+EXPORT_SYMBOL(DW9800WAF_Parked);
 
 static int kg8_move_smooth(unsigned long a_u4Position)
 {

@@ -3099,3 +3099,15 @@ static struct kernel_param_ops musb_force_on_param_ops = {
 	.get = param_get_int,
 };
 module_param_cb(musb_force_on, &musb_force_on_param_ops, &musb_force_on, 0644);
+
+/*
+ * KG8: true once the USB host has connected/enumerated our gadget.  The
+ * charger BC1.2 block reports a PC host port as NSDP on this board; use
+ * this to classify it as a standard USB host instead of an AC charger.
+ */
+bool usb_gadget_data_connected(void)
+{
+	return mtk_musb && mtk_musb->is_active &&
+	       mtk_musb->g.speed != USB_SPEED_UNKNOWN;
+}
+EXPORT_SYMBOL(usb_gadget_data_connected);

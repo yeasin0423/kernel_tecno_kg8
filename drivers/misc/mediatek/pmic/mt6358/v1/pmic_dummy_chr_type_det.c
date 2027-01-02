@@ -21,6 +21,8 @@
 #include <linux/list.h>
 #include <linux/mutex.h>
 #include <linux/kthread.h>
+#include <linux/workqueue.h>
+#include <linux/jiffies.h>
 //#include <linux/pm_wakeup.h>
 #include <linux/device.h>
 #include <linux/kdev_t.h>
@@ -101,6 +103,11 @@ static int chrdet_inform_psy_changed(enum charger_type chg_type,
 }
 
 
+bool __attribute__((weak)) usb_gadget_data_connected(void)
+{
+	return false;
+}
+
 static struct charger_device *kg8_primary_chg;
 
 static struct charger_device *kg8_get_primary_chg(void)
@@ -163,6 +170,38 @@ int hw_charging_get_charger_type(void)
 	return chg_type;
 }
 
+static void kg8_usb_recheck_work(struct work_struct *work);
+static DECLARE_DELAYED_WORK(kg8_usb_recheck_dwork, kg8_usb_recheck_work);
+static int kg8_usb_recheck_left;
+
+/*
+ * KG8: a PC USB host port is reported by the RT9471 BC1.2 block as NSDP,
+ * which Android shows as "AC powered".  Once the USB gadget actually
+ * enumerates against a host, re-classify the port as STANDARD_HOST.  Retry
+ * for a while because enumeration can take a couple of seconds after the
+ * plug-in interrupt runs the detection.
+ */
+static void kg8_usb_recheck_work(struct work_struct *work)
+{
+	if (!pmic_get_register_value(PMIC_RGS_CHRDET))
+		return;
+	if (g_chr_type != NONSTANDARD_CHARGER)
+		return;
+	if (usb_gadget_data_connected()) {
+		mutex_lock(&chrdet_lock);
+		if (g_chr_type == NONSTANDARD_CHARGER) {
+			g_chr_type = STANDARD_HOST;
+			chrdet_inform_psy_changed(g_chr_type, 1);
+			pr_info("kg8: NSDP port enumerated as USB host -> STANDARD_HOST\n");
+		}
+		mutex_unlock(&chrdet_lock);
+		return;
+	}
+	if (--kg8_usb_recheck_left > 0)
+		schedule_delayed_work(&kg8_usb_recheck_dwork,
+				      msecs_to_jiffies(1000));
+}
+
 /*****************************************************************************
  * Charger Detection
  ******************************************************************************/
@@ -184,6 +223,11 @@ void do_charger_detect(void)
 		pr_info("charger type: charger IN\n");
 		g_chr_type = hw_charging_get_charger_type();
 		chrdet_inform_psy_changed(g_chr_type, 1);
+		if (g_chr_type == NONSTANDARD_CHARGER) {
+			kg8_usb_recheck_left = 15;
+			schedule_delayed_work(&kg8_usb_recheck_dwork,
+					      msecs_to_jiffies(2000));
+		}
 	} else {
 		pr_info("charger type: charger OUT\n");
 		g_chr_type = CHARGER_UNKNOWN;

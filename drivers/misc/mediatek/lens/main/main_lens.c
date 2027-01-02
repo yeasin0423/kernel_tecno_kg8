@@ -1133,6 +1133,21 @@ static inline void Unregister_AF_CharDrv(void)
 /* //////////////////////////////////////////////////////////////////// */
 
 extern void DW9800WAF_Park(void);
+extern bool DW9800WAF_Parked(void);
+
+static void kg8_park_work_fn(struct work_struct *work);
+static DECLARE_DELAYED_WORK(kg8_park_dwork, kg8_park_work_fn);
+static int kg8_park_retries;
+
+static void kg8_park_work_fn(struct work_struct *work)
+{
+	if (!DW9800WAF_Parked() && g_regVCAMAFEn && kg8_park_retries < 10) {
+		kg8_park_retries++;
+		DW9800WAF_Park();
+		if (!DW9800WAF_Parked())
+			schedule_delayed_work(&kg8_park_dwork, msecs_to_jiffies(1000));
+	}
+}
 
 static int AF_i2c_probe(struct i2c_client *client,
 			const struct i2c_device_id *id);
@@ -1195,8 +1210,10 @@ static int AF_i2c_probe(struct i2c_client *client,
 	if (g_regVCAMAFEn) {
 		DW9800WAF_SetI2Cclient(client, &g_AF_SpinLock,
 					&g_s4AF_Opened);
-		msleep(10);
+		msleep(20);
 		DW9800WAF_Park();
+		if (!DW9800WAF_Parked())
+			schedule_delayed_work(&kg8_park_dwork, msecs_to_jiffies(1000));
 	}
 #endif
 
