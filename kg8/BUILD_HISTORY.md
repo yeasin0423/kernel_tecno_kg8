@@ -40,6 +40,7 @@ and bring-up notes for the individual drivers are in
 | 58 | `d6f2f646b` | no | Added the 33 W Flash Charge stack: `rfc_ta` (I2C TA at 0x1b, CRC8 command protocol), `pca_rfc_ta` (prop_chgalgo TA `pca_ta_rfc` for PE5), `tran_usb_switch` (RFC adapter detect via HL7138 DP/DM, exposes `usb_switch` psy), and `mtk_charger_wakeup()`. CI run `53294644818`, artifact `kg8-kernel-58`, sha256 `8110a3c3fbb0ab2eefe5710d969bfbc92cbf8641d4d3d4e4a64598972b150abc`. |
 | 59 | `c7969b6db` | no | Build 59 fixes from build 58 logs: added `hl7138` `.enable` op (so `pca_mtk_chg` can enable the divider charger), added `rt9471` `.enable_hz` op (PE5 needs swchg HZ), and moved `tran_usb_switch` RFC detection from the atomic power_supply notifier into a workqueue (fixes RCU warning from I2C in atomic context). CI run `53297816407`, artifact `kg8-kernel-59`, sha256 `a1e4a20b7672e16c5e15377a0c6daeb2ba66411ad4822310673fa887f0f5cc0c`. |
 | 60 | `4acff96bc` | yes | **PE5 33 W direct charging holds (verified on device)**: PE5 enters within ~1 s of plug and stays in `CC_CV` for the whole log — peak 9.28 V / 2.05 A at the TA, 4.48 V / 4.11 A into the battery (~18 W at 73 % SOC), tapering to ~9.1 V / 1.4 A and ~13 W at 76 % SOC. Build 60 fixes from build 59 logs: added an RT9471 VSYS ADC fallback in `pca_mtk_chg` (uses HL7138 VOUT / battery voltage, since RT9471 has no ADC) so PE5 CC/CV no longer aborts on `get vsys fail(-524)`, and made `pca_rfc_ta` wait up to 250 ms for `usb_switch` RFC detection so PE5 starts immediately instead of after a 15 s PE20 attempt. CI run `53300749052`, artifact `kg8-kernel-60`, sha256 `bb1275fc3c0805c9466baa45ceb3e17943a1028841ef4d2eaf17542dbfc9f4e1`. |
+| 61 | `0629dde84` | no | USB data-port charging fix: skip AICL (`run_aicc`) and PE+/PE+20 detection for `STANDARD_HOST`/`CHARGING_HOST` in `mtk_switch_charging.c`, so the input limit is `charging_host_charger_current` (1500 mA from DT) and the charger's MIVR/DPM loop regulates the port instead of the AICC sweep dropping AICR to 50 mA every cycle. CI run pending, artifact `kg8-kernel-61`. |
 
 
 ### Build 36: fuelgauge daemon ABI translation (battery percentage not fully fixed)
@@ -854,4 +855,41 @@ Two cosmetic differences, no effect in screen-off charging:
   those cases (same or slightly faster, slightly warmer).
 - Stock runs VBUS ~0.3-0.5 V higher for the same battery voltage; measured
   power is equal.
+
+### USB (PC / hub) charging: 0.45 W <-> 1.8 W sawtooth on build 60
+
+Two captures on the same PC -> USB hub -> cable path
+(`kg8_charge_logs_20270102_200829.zip` build 60,
+`kg8_charge_logs_20270102_201655.zip` stock vendor kernel) show:
+
+- Both kernels classify the port as `charger type = 2, Charging USB Host`
+  (SDP), VBUS at the phone ~4.43 V while drawing ~0.6 A — the hub/cable sags
+  ~0.5 V, so the port sits right on the 4.4 V MIVR threshold.
+- Stock: `setting:1500 1500 type:2 ... aicl:-1` — input limit is
+  `charging_host_charger_current` (1500 mA from DT), AICL is never run and
+  PE+/PE+20 are not probed on this port.  Battery ~0.6 A / 2.5 W, steady.
+- Build 60: `swchg_select_charging_current_limit()` ran AICL
+  (`rt9471_run_aicc`) every 10 s.  With MIVR active the sweep sets AICR to
+  50 mA (0.45 W), measures the port at 550-600 mA (1.8 W), and because the
+  result sits on the MIVR edge the next cycle sweeps again -> the sawtooth.
+  PE+/PE+20 probing also ran on plug (50 mA then 1500 mA AICR), adding dips
+  and MIVR trips.
+- Root cause is framework behaviour, not the RT9471 driver: the MTK
+  `mtk_switch_charging.c` runs AICL/PE checks for USB data ports, the
+  Transsion stock framework does not.
+
+### Build 61: USB data ports skip AICL and PE checks
+
+Build 61 (commit `0629dde84`) changes `mtk_switch_charging.c`:
+
+- `swchg_select_charging_current_limit()`: for `STANDARD_HOST` /
+  `CHARGING_HOST` set `input_current_limit_by_aicl = -1` and do not call
+  `charger_dev_run_aicl()`; the limit comes from
+  `charging_host_charger_current` (1500 mA) and MIVR/DPM regulates the port,
+  as on stock.
+- `mtk_switch_charging_run()`: do not run `mtk_pe20_check_charger()` /
+  `mtk_pe_check_charger()` for those port types (removes the plug-time
+  50 mA / 1500 mA AICR swings).
+
+Expected: stable ~0.6 A / ~2.5 W on the PC hub port, no periodic dip.
 
