@@ -119,9 +119,21 @@ static void swchg_select_charging_current_limit(struct charger_manager *info)
 	pdata = &info->chg1_data;
 	mutex_lock(&swchgalg->ichg_aicr_access_mutex);
 
-	/* AICL */
-	if (!mtk_pe20_get_is_connect(info) && !mtk_pe_get_is_connect(info) &&
-	    !mtk_is_TA_support_pd_pps(info) && !mtk_pdc_check_charger(info)) {
+	/*
+	 * AICL: skip on USB data ports (SDP / charging host).
+	 * The RT9471 AICC sweep sets AICR to 50 mA and measures the port limit
+	 * right at the MIVR edge, so MIVR re-trips and the sweep repeats every
+	 * charger_thread cycle: USB charging sawtooths between ~0.45 W and
+	 * ~1.8 W.  The stock kernel leaves AICL off for these ports (aicl:-1)
+	 * and charges at charging_host_charger_current (1500 mA from DT),
+	 * letting the charger's MIVR/DPM loop regulate the port.
+	 */
+	if (info->chr_type == STANDARD_HOST || info->chr_type == CHARGING_HOST) {
+		pdata->input_current_limit_by_aicl = -1;
+	} else if (!mtk_pe20_get_is_connect(info) &&
+		   !mtk_pe_get_is_connect(info) &&
+		   !mtk_is_TA_support_pd_pps(info) &&
+		   !mtk_pdc_check_charger(info)) {
 		charger_dev_run_aicl(info->chg1_dev,
 				&pdata->input_current_limit_by_aicl);
 		if (info->enable_dynamic_mivr) {
@@ -715,7 +727,9 @@ static int mtk_switch_charging_run(struct charger_manager *info)
 
 	if (mtk_pdc_check_charger(info) == false &&
 	    mtk_is_TA_support_pd_pps(info) == false &&
-	    !info->pe5.online) {
+	    !info->pe5.online &&
+	    info->chr_type != STANDARD_HOST &&
+	    info->chr_type != CHARGING_HOST) {
 		mtk_pe20_check_charger(info);
 		if (mtk_pe20_get_is_connect(info) == false)
 			mtk_pe_check_charger(info);
