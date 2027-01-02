@@ -1199,16 +1199,36 @@ static int AF_i2c_probe(struct i2c_client *client,
 	return 0;
 }
 
+static bool g_af_i2c_registered;
+
 static int AF_probe(struct platform_device *pdev)
 {
 	if (af_pinctrl_init(&pdev->dev))
 		LOG_INF("Failed to init pinctrl.\n");
-	return i2c_add_driver(&AF_i2c_driver);
+
+	/*
+	 * KG8: the DT already instantiates a "mediatek,camera_af_lens"
+	 * device, so registering our own platform device as well probes
+	 * this driver twice.  The second i2c_add_driver() then fails with
+	 * -EBUSY ("Driver 'MAINAF' is already registered").  Register the
+	 * i2c driver only once.
+	 */
+	if (!g_af_i2c_registered) {
+		int ret = i2c_add_driver(&AF_i2c_driver);
+
+		if (ret)
+			return ret;
+		g_af_i2c_registered = true;
+	}
+	return 0;
 }
 
 static int AF_remove(struct platform_device *pdev)
 {
-	i2c_del_driver(&AF_i2c_driver);
+	if (g_af_i2c_registered) {
+		i2c_del_driver(&AF_i2c_driver);
+		g_af_i2c_registered = false;
+	}
 	return 0;
 }
 
@@ -1243,20 +1263,18 @@ static struct platform_driver g_stAF_Driver = {
 #endif
 	} };
 
-static struct platform_device g_stAF_device = {
-	.name = PLATFORM_DRIVER_NAME, .id = 0, .dev = {} };
-
 static int __init MAINAF_i2C_init(void)
 {
 #if I2C_CONFIG_SETTING == 1
 	i2c_register_board_info(LENS_I2C_BUSNUM, &kd_lens_dev, 1);
 #endif
 
-	if (platform_device_register(&g_stAF_device)) {
-		LOG_INF("failed to register AF driver\n");
-		return -ENODEV;
-	}
-
+	/*
+	 * KG8: the platform device comes from the DT node with compatible
+	 * "mediatek,camera_af_lens".  Registering a second platform device
+	 * here made AF_probe run twice and the second i2c_add_driver() fail
+	 * with -EBUSY, so only the platform driver is registered now.
+	 */
 	if (platform_driver_register(&g_stAF_Driver)) {
 		LOG_INF("Failed to register AF driver\n");
 		return -ENODEV;

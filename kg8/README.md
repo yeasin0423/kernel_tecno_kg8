@@ -152,18 +152,24 @@ Drivers live in `drivers/misc/mediatek/lcm/nt36672c_fhdp_dsi_vdo_{hx_sharp,tm_tm
 
 ## Roadmap
 
+Per-build details, logs and the checkpoint table are in
+[`BUILD_HISTORY.md`](BUILD_HISTORY.md); the short checklist is in the root
+[`README.md`](../README.md).
+
 1. **Boot test** — [x] boots to Android/GSI, adb + APatch root.
 2. **Display** — [x] both KG8 panel drivers reconstructed from the stock
    kernel image and wired into `CONFIG_CUSTOM_KERNEL_LCM`; brightness curve
-   fix pending verification (see root `README.md`).
+   fixed (1/25/50/75/100 % all distinct, build 33).
 3. **Touch** — [x] Novatek NT36675 no-flash (SPI, firmware download from
    `/vendor/firmware`), orientation fixed. Synaptics TCM not needed on this unit.
 4. **Charging** — [x] basic MTK PMIC charging; [ ] AC / fast charging still not
    working on device (RT9471 + BC1.2 built, HL7138 still to port). Deferred for
    now — needs more testing, logs and work.
 5. **Fingerprint** — [x] `tran_fp` (silead / sunwave) glue + SPI.
-6. **Cameras** — [x] rear + front working (mirror/colour fixed); front flash
-   pending verification.
+6. **Cameras** — [x] rear + front working (mirror/colour fixed), rear flash
+   working; [x] AF / portrait / manual focus (stock `kdSensorList` order
+   restored, build 46); [x] VCM click eliminated (soft init, rail powered from
+   boot, build 55).
 7. **Transsion bits** — `tran_gc` mount flag accepted as a no-op; remaining
    `TRAN_*` configs/drivers still to port.
 8. **Vendor modules** — Wi-Fi/BT via in-tree drivers, stock vendor `.ko`
@@ -174,8 +180,8 @@ Drivers live in `drivers/misc/mediatek/lcm/nt36672c_fhdp_dsi_vdo_{hx_sharp,tm_tm
 10. **Sensors / radios** — [x] proximity (auto-rotate), ambient light
     (auto-brightness), vibration, GPS, mobile data, calls/SMS; [ ] FM radio
     unverified.
-11. **USB OTG** — [ ] host mode fix in build 39 (iddig driver + fake typec
-    OTG detect + RT9471 OTG boost), pending device test.
+11. **USB OTG** — [x] host mode working (iddig driver + fake typec OTG detect
+    + RT9471 OTG boost, builds 39-45; `tran_battery/OTG_CTL` toggle wired).
 
 ## Other Transsion (Tecno / Infinix / itel) sources checked
 
