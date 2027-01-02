@@ -59,6 +59,21 @@ extern int g_kg8_af_rail_off_count;
 static bool g_vcm_initialized;
 static int g_vcm_rail_off_count = -1;
 
+/*
+ * KG8: the vendor camera HAL issues single DAC writes for every focus
+ * move.  Jumping the lens straight to a new position (especially after a
+ * mode / camera switch, where the HAL restarts its AF scan) makes the VCM
+ * slam and click.  Ramp every move in small steps instead so the lens
+ * glides silently.  4 units per ~1.5 ms -> 1023 units in ~390 ms.
+ * Also keep the lens a few counts away from both mechanical end stops:
+ * driving the VCM into the stop is what produces the loudest click.
+ */
+#define KG8_RAMP_STEP		4
+#define KG8_RAMP_DELAY_US	1500
+#define KG8_POS_MARGIN		8
+#define KG8_HW_POS_UNKNOWN	0xFFFFFFFFUL
+static unsigned long g_kg8_hw_pos = KG8_HW_POS_UNKNOWN;
+
 static int i2c_read(u8 a_u2Addr, u8 *a_puBuff)
 {
 	int i4RetValue = 0;
@@ -173,9 +188,54 @@ static int initdrv(void)
 }
 
 
+static int kg8_move_smooth(unsigned long a_u4Position)
+{
+	unsigned long cur, step;
+	int ret;
+
+	if (g_pstAF_I2Cclient == NULL)
+		return -1;
+
+	cur = g_kg8_hw_pos;
+	if (cur == KG8_HW_POS_UNKNOWN || cur > g_u4AF_MACRO) {
+		/* position unknown: write the target directly */
+		ret = s4AF_WriteReg((unsigned short)a_u4Position);
+		if (ret == 0)
+			g_kg8_hw_pos = a_u4Position;
+		return ret;
+	}
+
+	while (cur != a_u4Position) {
+		if (cur < a_u4Position) {
+			step = a_u4Position - cur;
+			if (step > KG8_RAMP_STEP)
+				step = KG8_RAMP_STEP;
+			step += cur;
+		} else {
+			step = cur - a_u4Position;
+			if (step > KG8_RAMP_STEP)
+				step = KG8_RAMP_STEP;
+			step = cur - step;
+		}
+
+		ret = s4AF_WriteReg((unsigned short)step);
+		if (ret != 0)
+			return ret;
+
+		cur = step;
+		if (cur != a_u4Position)
+			usleep_range(KG8_RAMP_DELAY_US,
+				     KG8_RAMP_DELAY_US + 200);
+	}
+
+	g_kg8_hw_pos = a_u4Position;
+	return 0;
+}
+
 static inline int moveAF(unsigned long a_u4Position)
 {
 	int ret = 0;
+	unsigned long lo, hi;
 
 	if ((a_u4Position > g_u4AF_MACRO) || (a_u4Position < g_u4AF_INF)) {
 		LOG_INF("out of range\n");
@@ -187,6 +247,15 @@ static inline int moveAF(unsigned long a_u4Position)
 		bool need_init = (!g_vcm_initialized) ||
 			(g_vcm_rail_off_count != g_kg8_af_rail_off_count);
 
+		/*
+		 * Read the real lens position before touching the chip: it is
+		 * the starting point of the first ramp of this session.
+		 */
+		if (s4DW9800WAF_ReadReg(&hw_pos) == 0 && hw_pos <= g_u4AF_MACRO)
+			g_kg8_hw_pos = hw_pos;
+		else
+			g_kg8_hw_pos = KG8_HW_POS_UNKNOWN;
+
 		if (need_init) {
 			initdrv();
 			g_vcm_initialized = true;
@@ -197,15 +266,10 @@ static inline int moveAF(unsigned long a_u4Position)
 		 * KG8: the vendor camera HAL always starts a session with
 		 * MOVETO 0 (infinity).  Keep the rail powered (the VCM holds
 		 * its position across sessions, like stock) and report the
-		 * current position as 0 so that first move is a no-op: moving
-		 * the lens from its last focus position to 0 in one DAC step
-		 * slams it into the stop, which is the click heard on every
-		 * mode / camera switch.  The real hardware position is only
-		 * logged for diagnostics.
+		 * current position as 0 so that first move is a no-op: the
+		 * lens is left where it was instead of being driven to the
+		 * stop on every mode / camera switch.
 		 */
-		if (s4DW9800WAF_ReadReg(&hw_pos) != 0)
-			hw_pos = 0xFFFF;
-
 		pr_info("DW9800WAF reopen: target=%lu hw_pos=%u need_init=%d\n",
 			a_u4Position, hw_pos, need_init);
 
@@ -213,7 +277,26 @@ static inline int moveAF(unsigned long a_u4Position)
 		g_u4CurrPosition = 0;
 		*g_pAF_Opened = 2;
 		spin_unlock(g_pAF_SpinLock);
+
+		if (a_u4Position == 0)
+			return 0;
 	}
+
+	/*
+	 * KG8: never drive the VCM into its mechanical end stops.  Clamp the
+	 * requested position a few counts inside both stops.
+	 */
+	lo = g_u4AF_INF + KG8_POS_MARGIN;
+	hi = g_u4AF_MACRO > KG8_POS_MARGIN ?
+		g_u4AF_MACRO - KG8_POS_MARGIN : g_u4AF_MACRO;
+	if (lo > hi) {
+		lo = g_u4AF_INF;
+		hi = g_u4AF_MACRO;
+	}
+	if (a_u4Position < lo)
+		a_u4Position = lo;
+	if (a_u4Position > hi)
+		a_u4Position = hi;
 
 	if (g_u4CurrPosition == a_u4Position)
 		return 0;
@@ -222,8 +305,7 @@ static inline int moveAF(unsigned long a_u4Position)
 	g_u4TargetPosition = a_u4Position;
 	spin_unlock(g_pAF_SpinLock);
 
-
-	if (s4AF_WriteReg((unsigned short)g_u4TargetPosition) == 0) {
+	if (kg8_move_smooth(g_u4TargetPosition) == 0) {
 		spin_lock(g_pAF_SpinLock);
 		g_u4CurrPosition = (unsigned long)g_u4TargetPosition;
 		spin_unlock(g_pAF_SpinLock);

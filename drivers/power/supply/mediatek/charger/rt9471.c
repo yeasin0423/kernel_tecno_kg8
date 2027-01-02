@@ -2319,6 +2319,65 @@ static int rt9471_plug_out(struct charger_device *chg_dev)
 	return ret;
 }
 
+/*
+ * KG8: when a charger is already connected while the kernel boots, the
+ * RT9471 can stay in hz/sleep with STAT0.VBUSGD = 0 even though VBUS is
+ * present (the MT6358 VBUS ADC reads ~5 V).  The charger thread keeps
+ * writing CHG_EN = 1 and the framework reports "charging", but the chip
+ * never starts and the phone slowly drains while the gauge keeps counting
+ * down (observed: 96 % -> 79 % over four boots).  Re-plugging the cable
+ * works because the plug-in path runs BC1.2 detection on the chip.  Do the
+ * same kick here whenever we are asked to charge but the chip still has
+ * not seen VBUS.
+ */
+static void kg8_kick_vbus_det(struct rt9471_chip *chip)
+{
+	u8 stat0 = 0, status = 0;
+	int vbus;
+	int ret;
+
+	vbus = pmic_get_vbus();
+	if (vbus < 4000)
+		return;			/* no VBUS, nothing to kick */
+
+	ret = rt9471_i2c_read_byte(chip, RT9471_REG_STAT0, &stat0);
+	if (ret < 0)
+		return;
+	if (stat0 & RT9471_ST_VBUSGD_MASK)
+		return;			/* VBUS already good */
+
+	ret = rt9471_i2c_read_byte(chip, RT9471_REG_STATUS, &status);
+	if (ret < 0)
+		status = 0;
+	if (((status & RT9471_ICSTAT_MASK) >> RT9471_ICSTAT_SHIFT) !=
+	    RT9471_ICSTAT_SLEEP)
+		return;			/* chip is already charging */
+
+	dev_info(chip->dev,
+		 "kg8: vbus=%d but VBUSGD=0 (ic_stat=%d), kick BC1.2\n",
+		 vbus, status & RT9471_ICSTAT_MASK);
+
+	/* Make sure the HZ bit is not held, then toggle BC1.2 detection. */
+	rt9471_i2c_update_bits(chip, RT9471_REG_FUNCTION, 0, RT9471_HZ_MASK);
+	rt9471_i2c_update_bits(chip, RT9471_REG_DPDMDET, 0,
+			       RT9471_BC12_EN_MASK);
+	msleep(20);
+	rt9471_i2c_update_bits(chip, RT9471_REG_DPDMDET, RT9471_BC12_EN_MASK,
+			       RT9471_BC12_EN_MASK);
+	msleep(30);
+
+	/* Still asleep?  Pulse HZ to force the VBUS state machine to re-run. */
+	ret = rt9471_i2c_read_byte(chip, RT9471_REG_STAT0, &stat0);
+	if (ret == 0 && !(stat0 & RT9471_ST_VBUSGD_MASK)) {
+		rt9471_i2c_update_bits(chip, RT9471_REG_FUNCTION,
+				       RT9471_HZ_MASK, RT9471_HZ_MASK);
+		msleep(10);
+		rt9471_i2c_update_bits(chip, RT9471_REG_FUNCTION, 0,
+				       RT9471_HZ_MASK);
+		msleep(10);
+	}
+}
+
 static int rt9471_enable_charging(struct charger_device *chg_dev, bool en)
 {
 	int ret = 0;
@@ -2327,8 +2386,13 @@ static int rt9471_enable_charging(struct charger_device *chg_dev, bool en)
 	dev_info(chip->dev, "%s en = %d\n", __func__, en);
 
 	ret = __rt9471_enable_chg(chip, en);
-	if (ret < 0)
+	if (ret < 0) {
 		dev_notice(chip->dev, "%s en chg fail(%d)\n", __func__, ret);
+		return ret;
+	}
+
+	if (en)
+		kg8_kick_vbus_det(chip);
 
 	return ret;
 }

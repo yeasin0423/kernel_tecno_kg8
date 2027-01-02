@@ -4956,7 +4956,26 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 		if (gm.disableGM30 == true)
 			gm.ui_soc = 50;
 		else {
-			gm.ui_soc = (daemon_ui_soc + 50) / 100;
+			/*
+			 * KG8: the vendor fuelgauge daemon resyncs its ui_soc
+			 * to the raw SOC in one step when the two drift apart
+			 * (observed 87 -> 79 on a single update, which shows
+			 * up as an 8 % drop on screen).  Take the first value
+			 * as-is, then move by at most 2 % per update so the
+			 * percentage walks instead of jumping.
+			 */
+			int target = (daemon_ui_soc + 50) / 100;
+			static bool kg8_uisoc_started;
+
+			if (!kg8_uisoc_started) {
+				kg8_uisoc_started = true;
+			} else if (gm.ui_soc >= 0 && gm.ui_soc <= 100) {
+				if (target > gm.ui_soc + 2)
+					target = gm.ui_soc + 2;
+				if (target < gm.ui_soc - 2)
+					target = gm.ui_soc - 2;
+			}
+			gm.ui_soc = target;
 			/* KG8: keep the kernel OCV+coulomb SOC authoritative */
 			kg8_apply_fallback_soc();
 		}
