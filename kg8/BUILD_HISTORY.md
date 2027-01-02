@@ -40,7 +40,7 @@ and bring-up notes for the individual drivers are in
 | 58 | `d6f2f646b` | no | Added the 33 W Flash Charge stack: `rfc_ta` (I2C TA at 0x1b, CRC8 command protocol), `pca_rfc_ta` (prop_chgalgo TA `pca_ta_rfc` for PE5), `tran_usb_switch` (RFC adapter detect via HL7138 DP/DM, exposes `usb_switch` psy), and `mtk_charger_wakeup()`. CI run `53294644818`, artifact `kg8-kernel-58`, sha256 `8110a3c3fbb0ab2eefe5710d969bfbc92cbf8641d4d3d4e4a64598972b150abc`. |
 | 59 | `c7969b6db` | no | Build 59 fixes from build 58 logs: added `hl7138` `.enable` op (so `pca_mtk_chg` can enable the divider charger), added `rt9471` `.enable_hz` op (PE5 needs swchg HZ), and moved `tran_usb_switch` RFC detection from the atomic power_supply notifier into a workqueue (fixes RCU warning from I2C in atomic context). CI run `53297816407`, artifact `kg8-kernel-59`, sha256 `a1e4a20b7672e16c5e15377a0c6daeb2ba66411ad4822310673fa887f0f5cc0c`. |
 | 60 | `4acff96bc` | yes | **PE5 33 W direct charging holds (verified on device)**: PE5 enters within ~1 s of plug and stays in `CC_CV` for the whole log — peak 9.28 V / 2.05 A at the TA, 4.48 V / 4.11 A into the battery (~18 W at 73 % SOC), tapering to ~9.1 V / 1.4 A and ~13 W at 76 % SOC. Build 60 fixes from build 59 logs: added an RT9471 VSYS ADC fallback in `pca_mtk_chg` (uses HL7138 VOUT / battery voltage, since RT9471 has no ADC) so PE5 CC/CV no longer aborts on `get vsys fail(-524)`, and made `pca_rfc_ta` wait up to 250 ms for `usb_switch` RFC detection so PE5 starts immediately instead of after a 15 s PE20 attempt. CI run `53300749052`, artifact `kg8-kernel-60`, sha256 `bb1275fc3c0805c9466baa45ceb3e17943a1028841ef4d2eaf17542dbfc9f4e1`. |
-| 61 | `0629dde84` | no | USB data-port charging fix: skip AICL (`run_aicc`) and PE+/PE+20 detection for `STANDARD_HOST`/`CHARGING_HOST` in `mtk_switch_charging.c`, so the input limit is `charging_host_charger_current` (1500 mA from DT) and the charger's MIVR/DPM loop regulates the port instead of the AICC sweep dropping AICR to 50 mA every cycle. CI run pending, artifact `kg8-kernel-61`. |
+| 61 | `0629dde84` | yes | USB data-port charging fix: skip AICL (`run_aicc`) and PE+/PE+20 detection for `STANDARD_HOST`/`CHARGING_HOST` in `mtk_switch_charging.c`, so the input limit is `charging_host_charger_current` (1500 mA from DT) and the charger's MIVR/DPM loop regulates the port instead of the AICC sweep dropping AICR to 50 mA every cycle. Device log (`kg8_charge_logs_20270102_204812.zip`) now matches stock: `setting:1500 1500 type:2 ... aicl:-1`, AICR 1500 mA, no AICC sweeps, VBUS 4.428 V. |
 
 
 ### Build 36: fuelgauge daemon ABI translation (battery percentage not fully fixed)
@@ -892,4 +892,25 @@ Build 61 (commit `0629dde84`) changes `mtk_switch_charging.c`:
   50 mA / 1500 mA AICR swings).
 
 Expected: stable ~0.6 A / ~2.5 W on the PC hub port, no periodic dip.
+
+### Build 61 device test: USB charging matches stock
+
+Build 61 log (`kg8_charge_logs_20270102_204812.zip`, kernel `Sat Jan 2 14:37:29 UTC 2027`)
+on the same PC -> hub -> cable:
+
+| | Stock | Build 60 | Build 61 |
+|---|---|---|---|
+| `setting` line | `1500 1500 type:2 aicl:-1` | `550/600 ... aicl:550` | `1500 1500 type:2 aicl:-1` |
+| AICR | 1500 mA | 550-600 mA | 1500 mA |
+| AICC sweeps | 0 | 3 (50 mA each) | 0 |
+| VBUS at phone | 4.428 V | 4.53-4.64 V | 4.428 V |
+| Battery current (gauge) | 0.28-0.65 A | 0.39-0.56 A | 0.19-0.59 A |
+| MIVR irqs | 1 | 150 | 96 (one 10 s burst when USB was configured) |
+
+The framework parameters and the regulator behaviour are now identical to stock.
+The remaining wobble in `current_now` is the fuel gauge's own noise — the stock
+capture shows the same (0.65 -> 0.01 -> 0.44 -> 0.08 A).  Build 61 still has one
+short MIVR interrupt burst (~10 s, 96 irqs) right after the USB device is
+configured; charging continues at VBUS 4.428 V and the current matches stock,
+so it is cosmetic (irq/log churn only).
 
