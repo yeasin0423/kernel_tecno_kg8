@@ -338,6 +338,12 @@ void _wake_up_charger(struct charger_manager *info)
 
 }
 
+void mtk_charger_wakeup(void)
+{
+	_wake_up_charger(pinfo);
+}
+EXPORT_SYMBOL(mtk_charger_wakeup);
+
 /* charger_manager ops  */
 static int _mtk_charger_change_current_setting(struct charger_manager *info)
 {

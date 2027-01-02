@@ -268,3 +268,17 @@ config CHARGER_HL7138
 	depends on MTK_CHARGER
 	help
 	  Say Yes to enable the stock HL7138 divider charger driver.
+
+config TRAN_CHARGER_USB_SWITCH
+	bool "Transsion USB switch and RFC adapter detect"
+	default n
+	depends on MTK_CHARGER
+	help
+	  Say Yes to enable the Transsion USB switch driver.
+
+config RFC_TA
+	bool "Richtek/Transsion RFC travel adapter I2C driver"
+	default n
+	depends on MTK_CHARGER
+	help
+	  Say Yes to enable the RFC TA I2C driver.
