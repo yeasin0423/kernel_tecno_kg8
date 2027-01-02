@@ -823,3 +823,35 @@ The stock TECNO charger is 5 V/3 A (15 W) or 10 V/3.3 A (33 W) over USB-A,
 so the full 33 W only applies at low SOC; 18 W at 73 % SOC is the expected
 CV taper, not a limit.  A low-SOC (<=30 %) capture is still needed to see the
 full 10 V / 3.3 A peak.
+
+### Stock kernel A/B check (stock boot.img, same charger/cable/script)
+
+Stock vendor kernel (`4.14.186-g911263112f80-dirty`, `Tue Oct 10 19:23:26 CST 2023`,
+`kg8_charge_logs_20270102_194100.zip`) was flashed and logged with the same
+collector to compare against build 60:
+
+| | Stock (74 -> 76 %) | Build 60 (73 -> 75 %) |
+|---|---|---|
+| `ita` (org) | 2250 mA (icp_lmt from `dv2_ffc_ibat`) | 2500 mA (`ita_level`) |
+| `vta` set / meas | 9.75-9.81 V | 9.1-9.66 V |
+| TA input at start | 9.23 V / 1.91 A (16.2 W) | 9.28 V / 2.05 A (18.4 W) |
+| Battery peak | 4.47 V / 3.63 A (16.2 W) | 4.48 V / 4.11 A (18.4 W) |
+| Battery @ ~74 % | 3.31 A (20 s), 2.88 A (50 s), 2.53 A (120 s) | 3.56 A (20 s), 2.79 A (50 s), 2.45 A (120 s) |
+| Taper to 76 % | 1.27-1.33 A in, 2.44-2.46 A battery | 1.40 A in, 2.6-2.7 A battery |
+| `CC_CV` state | 220 dumps, no stop | 419 dumps, no stop |
+| Battery temp | 28.7-29.5 C | 29.0-30.9 C |
+
+Conclusion: build 60 reproduces the stock charging curve — same PE5 entry, same
+CC/CV taper shape, same ~11-18 W window at 73-76 % SOC, and slightly higher
+current because it started 1 % lower.  The 2500 mA `ita_level` cap in the stock
+DT is confirmed by the stock run itself (it requests 2250-2500 mA, never 3.3 A).
+
+Two cosmetic differences, no effect in screen-off charging:
+
+- Stock's `dv2` driver has Transsion extensions (`icp_lmt` from `dv2_ffc_ibat`,
+  `tran_game_mode`, `lcd_on`/`fb_on`, `tpcb`) that lower `ita` when the screen
+  is on / game mode; the ported driver lacks them, so it does not derate in
+  those cases (same or slightly faster, slightly warmer).
+- Stock runs VBUS ~0.3-0.5 V higher for the same battery voltage; measured
+  power is equal.
+

@@ -132,7 +132,8 @@ otherwise.
       charging verified); the 33 W Flash Charge path is TECNO's PCA-RFC TA
       (PE5 + HL7138 divider). Build 60 holds PE5 direct charging in CC/CV:
       peak ~9.3 V / 2.05 A at the TA, ~4.1 A / 4.48 V into the battery
-      (~18 W at 73 % SOC), tapering to ~13 W at 76 % SOC.
+      (~18 W at 73 % SOC), tapering to ~13 W at 76 % SOC.  A/B checked
+      against the stock kernel: same curve (stock 16 W at 74 %, 2250 mA cap).
 - [ ] Wired headset detection / FM radio — not verified yet
 - [ ] Transsion extras: remaining `TRAN_*` drivers, `F2FS_TRAN_GC`, `tran_gc`
 - [ ] Vendor `.ko` modules: align vermagic/CRCs or build in-tree equivalents
