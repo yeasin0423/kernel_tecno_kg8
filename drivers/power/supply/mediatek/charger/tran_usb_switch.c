@@ -15,6 +15,7 @@
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
 #include <linux/slab.h>
+#include <linux/workqueue.h>
 #include <mt-plat/charger_class.h>
 #include <mt-plat/mtk_boot_common.h>
 #include "mtk_charger_intf.h"
@@ -26,6 +27,7 @@ struct tran_usb_switch_data {
 	struct power_supply_config cfg;
 	struct power_supply *chg_psy;
 	struct notifier_block nb;
+	struct work_struct work;
 	struct pinctrl *pinctrl;
 	struct pinctrl_state *low1;
 	struct pinctrl_state *high1;
@@ -266,26 +268,23 @@ static int usb_switch_set_property(struct power_supply *psy,
 	return 0;
 }
 
-static int usb_switch_psy_notifier_cb(struct notifier_block *nb,
-				      unsigned long event, void *data)
+static void usb_switch_work(struct work_struct *work)
 {
-	struct tran_usb_switch_data *usb = container_of(nb,
-		struct tran_usb_switch_data, nb);
+	struct tran_usb_switch_data *usb = container_of(work,
+		struct tran_usb_switch_data, work);
 	union power_supply_propval val = { .intval = 0 };
 	int ret;
 
-	if (event != 0)
-		return NOTIFY_OK;
 	if (IS_ERR_OR_NULL(usb->chg_psy))
 		usb->chg_psy = power_supply_get_by_name("charger");
 	if (IS_ERR_OR_NULL(usb->chg_psy))
-		return NOTIFY_OK;
+		return;
 	ret = power_supply_get_property(usb->chg_psy,
 		POWER_SUPPLY_PROP_CHARGE_TYPE, &val);
 	if (ret)
-		return NOTIFY_OK;
+		return;
 	if (val.intval == WIRELESS_CHARGER)
-		return NOTIFY_OK;
+		return;
 	if (val.intval == CHARGER_UNKNOWN) {
 		if (usb->ta_online) {
 			usb->ta_online = 0;
@@ -301,6 +300,18 @@ static int usb_switch_psy_notifier_cb(struct notifier_block *nb,
 #endif
 	if (val.intval == CHARGING_HOST)
 		usb->ta_online = 0;
+}
+
+static int usb_switch_psy_notifier_cb(struct notifier_block *nb,
+				      unsigned long event, void *data)
+{
+	struct tran_usb_switch_data *usb = container_of(nb,
+		struct tran_usb_switch_data, nb);
+
+	if (event != 0)
+		return NOTIFY_OK;
+	/* power_supply notifiers run in atomic context; I2C must be deferred */
+	schedule_work(&usb->work);
 	return NOTIFY_OK;
 }
 
@@ -329,6 +340,7 @@ static int tran_usb_switch_probe(struct platform_device *pdev)
 		&data->cfg);
 	if (IS_ERR(data->psy))
 		return -EIO;
+	INIT_WORK(&data->work, usb_switch_work);
 	data->nb.notifier_call = usb_switch_psy_notifier_cb;
 	power_supply_reg_notifier(&data->nb);
 	data->chg_psy = power_supply_get_by_name("charger");
@@ -341,6 +353,7 @@ static int tran_usb_switch_remove(struct platform_device *pdev)
 	struct tran_usb_switch_data *data = platform_get_drvdata(pdev);
 
 	power_supply_unreg_notifier(&data->nb);
+	cancel_work_sync(&data->work);
 	return 0;
 }
 

@@ -1659,6 +1659,7 @@ static int hl7138_plug_out(struct charger_device *chg_dev)
 }
 
 static const struct charger_ops hl7138_chg_ops = {
+	.enable = hl7138_enable_chg,
 	.enable_direct_charging = hl7138_enable_chg,
 	.is_enabled = hl7138_is_chg_enabled,
 	.get_adc = hl7138_get_adc,

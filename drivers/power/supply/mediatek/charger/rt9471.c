@@ -2995,6 +2995,13 @@ out:
 	return chg_type;
 }
 
+static int rt9471_enable_hz_dev(struct charger_device *chg_dev, bool en)
+{
+	struct rt9471_chip *chip = dev_get_drvdata(&chg_dev->dev);
+
+	return __rt9471_enable_hz(chip, en);
+}
+
 static struct charger_ops rt9471_chg_ops = {
 	/* cable plug in/out for primary charger */
 	.plug_in = rt9471_plug_in,
@@ -3002,6 +3009,7 @@ static struct charger_ops rt9471_chg_ops = {
 
 	/* enable/disable charger */
 	.enable = rt9471_enable_charging,
+	.enable_hz = rt9471_enable_hz_dev,
 	.is_enabled = rt9471_is_charging_enabled,
 	.is_charging_done = rt9471_is_charging_done,
 
