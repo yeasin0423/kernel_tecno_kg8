@@ -554,3 +554,74 @@ sequence appears on every boot, so this is a rare race in that userspace
 patching mechanism, not in the lens driver (which probes at 2.66 s), and the
 phone booted normally on the automatic retry.  Keep an eye on it if it
 recurs.
+
+
+### Build 56 charger test: stock 33W charger stays at 5 V (AC / fast-charging analysis)
+
+Logs: `kg8_charge_logs_20270102_173754.zip` collected with the charging-only
+collector (`kg8/collect_logs.sh` v3, commit `e3b33e2c2`) on build 56
+(`proc_version` `4.14.186-g911263112f80-dirty ... Sat Jan 2 10:26:00 UTC 2027`,
+identical to the build 56 camera logs) with the stock Tecno 33 W charger
+(5 V/3 A or 10 V/3.3 A, USB-A to C).  Battery was at 82-83 %, 22-24 C.
+
+What the logs show:
+
+- **BC1.2 / charger detection works.**  RT9471 `mtk_ext_chgdet` polls
+  `port_stat = 0` then `port_stat = 15`, reports `chg_type = 4`
+  (`STANDARD_CHARGER`, DCP) at 3941.08 s; `hw_charging_get_charger_type:
+  charger type = 4`, `dump_charger_name: charger type: 4, Standard Charger`.
+  `ac` and `charger` power_supply nodes are online, `usb` is offline,
+  `dumpsys battery` shows `AC powered: true`.
+- **Normal 5 V charging works at the stock DT limits.**  `mtk_switch_charging`
+  logs `force:0 thermal:-1,-1 pe4:-1,-1,0 setting:2000 2200 type:4` and sets
+  RT9471 `aicr = 2000 mA`, `ichg = 2200 mA`, `cv = 4450 mV` (stock DT
+  `ac_charger_input_current = 2 A`, `ac_charger_current = 2.2 A`,
+  `battery_cv = 4.45 V`).  Battery current starts at 1.64 A and settles to
+  ~1.30-1.35 A with `VBAT` at 4.454 V, i.e. already in CV at 83 % SOC;
+  temperature 22.3 -> 23.8 C; VBUS ADC ~4.9-5.0 V.  `usb_switch`/USB gadget
+  stays disconnected (`usb_cable_connected: connected=0 type=4`).
+- **PE2.0 fails (charger is not PE2.0).**  `pe20_detect_ta` sends the TA20
+  current pattern 5 times targeting 8.5 V (`rt9471_send_ta20_current_pattern
+  target = 8500000`, `pe_done` IRQ each time) but `VCDT`/`vchr` never leaves
+  5.04-5.05 V: `pe20_set_ta_vchr: failed, vchr_org = 5043mV, vchr_after =
+  5052mV, target_vchr = 8500mV`, `pe20_detect_ta: failed, ret = -5`.
+- **PE+ fails (no ibus ADC on RT9471).**  `pe_increase_ta_vchr: get ibus
+  fail`, `pe_detect_ta: failed, is_connect = 0`.  PE4/PD is not applicable
+  (USB-A charger, `can't find PD adapter`, `pe40_ready:0 ... pps:0`).
+- **PE5 never initialises (missing drivers).**  Boot log:
+  `Found primary charger [rt9471_chg]`, `can't find primary divider charger`,
+  `can't find secondary divider charger`; `pca_mtk_chg_probe get
+  primary_divider_chg fail / secondary_divider_chg fail /
+  primary_hv_divider_chg fail / primary_load_switch fail`;
+  `pca_pps_ta: pca_pps_probe get tcpc dev fail`; then
+  `[PCA]dv2_init_algo ++`, `[PCA]dv2_init_algo no pca_ta_pps`,
+  `[PCA]dv2_init_algo no pca_ta_rfc`, `[PE50] Init algo fail`.
+- **No HL7138 / RFC / TC30 activity at all.**  No `hl7138` line in dmesg
+  (driver absent); stock DT has the HL7138 nodes on i2c8 (`slave@5d`,
+  `master@6f`, `master@55`, `richtek,hl7138`, `primary_divider_chg` /
+  `secondary_divider_chg`), the `pca_rfc_ta` node (`richtek,pca_rfc_ta`,
+  `vta_step=20`, `ita_step=30`, `ita_gap_per_vstep=20`,
+  `support_meas_cap`, `support_status`), and the DTBO adds `rfc_ta@1b`
+  (`richtek,rfc_ta`) on i2c8.  Stock `boot.img` kernel contains `hl7138`,
+  `pca_rfc_ta`, `rfc_ta`, `tc30`, `hvdcp20` and `tran_usb_switch`.
+
+Interpretation (facts vs hypothesis):
+
+- Fact: the charger enumerates as a 5 V DCP and ignores PE2.0; our kernel
+  charges it at the stock 5 V limits (~10 W input, ~5.8 W into the battery at
+  83 % SOC in CV).  This is "normal charging", not 33 W.
+- Hypothesis: the 10 V/3.3 A (33 W) mode is TECNO's proprietary Flash Charge,
+  which on this Transsion MT6768 platform is the Richtek PCA-RFC TA
+  (`pca_rfc_ta` + `rfc_ta` I2C at 0x1b through the HL7138 bridge) driving
+  PE5 direct charge through the dual HL7138 divider chargers
+  (`mtk_pe50` has `vta_cap_max = 10.5 V`, `ita_level_dual` up to 4 A).
+  TC30 (7.5 V) and HVDCP20 (9 V) are also in stock but target lower
+  voltages and are absent from this tree.
+- Missing in this tree for the 33 W path: `hl7138.c/h` (divider chargers),
+  `pca_rfc_ta` (prop_chgalgo TA `pca_ta_rfc`), `rfc_ta` (I2C transport), and
+  the `charger_class` DPDM/I2C-trans ops used by HL7138/RFC.  `mtk_pe50`,
+  `pca_dv2_algo`, `pca_mtk_chg` and `pca_pps_ta` are already built.
+
+Next: add the HL7138 divider-charger driver first (build 57) and verify the
+chips probe on i2c8, then add `rfc_ta` + `pca_rfc_ta` for the PE5 direct
+charge path (build 58) and re-test with the same collector.
