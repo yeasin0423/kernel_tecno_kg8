@@ -590,6 +590,10 @@ static unsigned long kg8_fg_last_log_jiffies;
 /* KG8: set once the stock fuelgauged daemon starts sending SET_KERNEL_UISOC */
 static bool kg8_daemon_uisoc_seen;
 static unsigned long kg8_daemon_uisoc_jiffies;
+/* KG8: UI SOC saved in the RTC spare register by the daemon (percent) */
+static bool kg8_rtc_ui_checked;
+static int kg8_rtc_ui_soc;
+static unsigned long kg8_rtc_ui_jiffies;
 
 void kg8_note_daemon_uisoc(void)
 {
@@ -599,9 +603,15 @@ void kg8_note_daemon_uisoc(void)
 
 bool kg8_daemon_uisoc_active(void)
 {
-	return kg8_daemon_uisoc_seen &&
-		time_before(jiffies,
-			kg8_daemon_uisoc_jiffies + msecs_to_jiffies(60000));
+	/*
+	 * KG8: once the stock daemon has reported its UI SOC, keep it
+	 * authoritative for the rest of the boot.  The old 60 s timeout made
+	 * the kernel fall back to its raw OCV estimate whenever the daemon
+	 * was quiet for a minute; the daemon UI SOC (81 %) and the raw
+	 * estimate (76 %) differ by ~5 %, so the displayed level bounced
+	 * 81 -> 77 -> 80 -> 81 -> 80.
+	 */
+	return kg8_daemon_uisoc_seen;
 }
 
 /*
@@ -634,6 +644,36 @@ void kg8_apply_fallback_soc(void)
 	 */
 	if (kg8_daemon_uisoc_active())
 		return;
+	/*
+	 * KG8: before the daemon sends its first UI SOC, show the value it
+	 * persisted in the RTC spare register (the same value stock reads at
+	 * boot) instead of the raw OCV estimate.  This keeps the displayed
+	 * percentage continuous from boot to the first daemon update.
+	 */
+	if (!kg8_rtc_ui_checked) {
+		int rtc_ui = 0;
+
+		kg8_rtc_ui_checked = true;
+		if (gm.gdev &&
+		    gauge_dev_get_rtc_ui_soc(gm.gdev, &rtc_ui) == 0 &&
+		    rtc_ui >= 1 && rtc_ui <= 100) {
+			kg8_rtc_ui_soc = rtc_ui;
+			kg8_rtc_ui_jiffies = jiffies;
+			kg8_ui_init = true;
+			kg8_fg_last_pct = rtc_ui;
+			kg8_fg_last_ui_jiffies = jiffies;
+			gm.ui_soc = rtc_ui;
+			battery_main.BAT_CAPACITY = rtc_ui;
+			pr_info("kg8_soc: boot rtc_ui_soc=%d\n", rtc_ui);
+		}
+	}
+	if (kg8_rtc_ui_soc > 0) {
+		/* safety net: if the daemon never speaks, stop trusting RTC */
+		if (time_before(jiffies, kg8_rtc_ui_jiffies +
+				msecs_to_jiffies(300000)))
+			return;
+		kg8_rtc_ui_soc = 0;
+	}
 	/*
 	 * KG8: the vendor fuelgauged daemon runs but its FG data ABI does not
 	 * match this tree (it logs "FG Version not match" / table size

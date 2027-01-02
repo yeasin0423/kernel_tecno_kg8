@@ -161,8 +161,9 @@ static inline int getAFInfo(__user struct stAF_MotorInfo *pstMotorInfo)
 static int initdrv(void)
 {
 	int i4RetValue = 0;
-	char puSendCmdArray[7][2] = {
-	{0x02, 0x01}, {0x02, 0x00}, {0xFE, 0xFE},
+	char pd_on[2] = {0x02, 0x01};
+	char puSendCmdArray[6][2] = {
+	{0x02, 0x00}, {0xFE, 0xFE},
 	{0x02, 0x02}, {0x06, 0x40}, {0x07, 0x60}, {0xFE, 0xFE},
 	};
 	unsigned char cmd_number;
@@ -172,7 +173,21 @@ static int initdrv(void)
 	LOG_INF("InitDrv[2] %p, %p\n", &(puSendCmdArray[2][0]),
 			puSendCmdArray[2]);
 
-	for (cmd_number = 0; cmd_number < 7; cmd_number++) {
+	/*
+	 * KG8: put the chip in power-down, preset the DAC near the infinity
+	 * rest position while the VCM output is off, then wake it up.  The
+	 * chip's reset default is 512 (mid stroke): enabling it without the
+	 * preset makes the lens snap from its spring rest to 512 on the
+	 * first camera open, which is the remaining click.
+	 */
+	i4RetValue = i2c_master_send(g_pstAF_I2Cclient, pd_on, 2);
+	if (i4RetValue < 0)
+		return -1;
+	if (s4AF_WriteReg(KG8_POS_MARGIN) != 0)
+		return -1;
+	udelay(100);
+
+	for (cmd_number = 0; cmd_number < 6; cmd_number++) {
 		if (puSendCmdArray[cmd_number][0] != 0xFE) {
 			i4RetValue = i2c_master_send(g_pstAF_I2Cclient,
 					puSendCmdArray[cmd_number], 2);
@@ -258,6 +273,8 @@ static inline int moveAF(unsigned long a_u4Position)
 
 		if (need_init) {
 			initdrv();
+			/* initdrv preset the DAC to KG8_POS_MARGIN */
+			g_kg8_hw_pos = KG8_POS_MARGIN;
 			g_vcm_initialized = true;
 			g_vcm_rail_off_count = g_kg8_af_rail_off_count;
 		}
