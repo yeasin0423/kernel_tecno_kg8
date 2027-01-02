@@ -29,8 +29,29 @@ if ! command -v adb >/dev/null 2>&1; then
     exit 1
 fi
 
-adb wait-for-device
-STATE="$(adb get-state 2>/dev/null || true)"
+# Pick the target device.  With more than one adb device attached (emulator,
+# second phone, ...) plain `adb shell` fails with "more than one device", so
+# prefer the USB-attached one and pin every call to its serial.
+SERIAL="${ANDROID_SERIAL:-}"
+if [ -z "$SERIAL" ]; then
+    USB_SERIALS="$(adb devices -l 2>/dev/null | awk '/ usb:/ {print $1}')"
+    ALL_SERIALS="$(adb devices 2>/dev/null | awk 'NR>1 && $2=="device" {print $1}')"
+    if [ -n "$USB_SERIALS" ]; then
+        SERIAL="$(printf '%s\n' "$USB_SERIALS" | head -n1)"
+    elif [ "$(printf '%s\n' "$ALL_SERIALS" | grep -c .)" = "1" ]; then
+        SERIAL="$ALL_SERIALS"
+    elif [ -n "$ALL_SERIALS" ]; then
+        echo "multiple adb devices, none over USB:" >&2
+        printf '%s\n' "$ALL_SERIALS" >&2
+        echo "set ANDROID_SERIAL=<serial> and retry." >&2
+        exit 1
+    fi
+fi
+ADB="adb"
+[ -n "$SERIAL" ] && ADB="adb -s $SERIAL"
+
+$ADB wait-for-device
+STATE="$($ADB get-state 2>/dev/null || true)"
 if [ "$STATE" != "device" ]; then
     echo "adb state is '$STATE' (expected 'device'). Boot Android first." >&2
     exit 1
@@ -40,11 +61,11 @@ fi
 # avoids nested-quote mangling)
 sh_cmd() {
     local file="$1"; shift
-    printf '%s\n' "$*" | adb shell "su -c sh" > "$OUT/$file" 2>&1
+    printf '%s\n' "$*" | $ADB shell "su -c sh" > "$OUT/$file" 2>&1
 }
 
 # verify root shell
-ROOT_ID="$(printf 'id\n' | adb shell "su -c sh" 2>&1 | tr -d '\r')"
+ROOT_ID="$(printf 'id\n' | $ADB shell "su -c sh" 2>&1 | tr -d '\r')"
 case "$ROOT_ID" in
     *uid=0*) : ;;
     *)
@@ -57,11 +78,11 @@ esac
 echo "Collecting into $OUT ..."
 
 # ---------------------------------------------------------------- device / boot state
-adb shell getprop > "$OUT/getprop.txt" 2>&1
+$ADB shell getprop > "$OUT/getprop.txt" 2>&1
 sh_cmd proc_version.txt "cat /proc/version"
 sh_cmd proc_cmdline.txt "cat /proc/cmdline"
 sh_cmd uptime.txt "cat /proc/uptime"
-adb logcat -b all -d -v threadtime > "$OUT/logcat_boot.txt" 2>&1
+$ADB logcat -b all -d -v threadtime > "$OUT/logcat_boot.txt" 2>&1
 
 # ---------------------------------------------------------------- pstore / previous boot
 sh_cmd pstore_ls.txt "ls -l /sys/fs/pstore"
@@ -71,7 +92,7 @@ sh_cmd last_kmsg.txt "cat /proc/last_kmsg 2>/dev/null"
 # write a marker into the kernel log so the plug event can be sliced reliably
 kmsg_mark() {
     printf 'echo "KG8_CHARGE_MARK %s" > /dev/kmsg 2>/dev/null || true\n' "$1" \
-        | adb shell "su -c sh" >/dev/null 2>&1
+        | $ADB shell "su -c sh" >/dev/null 2>&1
 }
 
 # full charging-relevant snapshot, tagged with a kmsg marker
@@ -79,7 +100,7 @@ snap() {
     local p="$1"
     kmsg_mark "$p"
     sh_cmd "dmesg_${p}.txt" "dmesg"
-    adb logcat -b all -d -v threadtime > "$OUT/logcat_${p}.txt" 2>&1
+    $ADB logcat -b all -d -v threadtime > "$OUT/logcat_${p}.txt" 2>&1
     sh_cmd "power_supply_ls_${p}.txt" "ls -l /sys/class/power_supply"
     sh_cmd "power_supply_uevent_${p}.txt" 'for f in /sys/class/power_supply/*/uevent; do echo "=== $f"; cat "$f" 2>/dev/null; done'
     sh_cmd "power_supply_extra_${p}.txt" 'for d in /sys/class/power_supply/*; do [ -d "$d" ] || continue; echo "=== $d"; for f in "$d"/*; do case "$f" in */uevent|*/subsystem|*/device|*/power|*/wakeup*) ;; *) echo "-- $f"; cat "$f" 2>/dev/null;; esac; done; done'
@@ -142,7 +163,7 @@ done
 cat /data/local/tmp/kg8_charge_trace.txt
 LOOP
 
-adb shell "su -c sh" < "$OUT/.trace_loop.sh" > "$OUT/charge_trace.txt" 2>&1
+$ADB shell "su -c sh" < "$OUT/.trace_loop.sh" > "$OUT/charge_trace.txt" 2>&1
 rm -f "$OUT/.trace_loop.sh"
 
 snap plugged
