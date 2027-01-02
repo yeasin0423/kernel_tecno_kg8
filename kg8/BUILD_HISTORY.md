@@ -35,6 +35,7 @@ and bring-up notes for the individual drivers are in
 | 53 | `d096c1400` | yes | AF rail powered and VCM parked at boot; boot park still NACKs right after rail enable, so first open still ran `initdrv()`. |
 | 54 | `3ee3f5a96` | yes | Boot park retried; enumerated USB port classified as USB; click still audible on first open. |
 | 55 | `37302c8e7` | yes | **First-open VCM click fixed (verified on device)**: added `initdrv_soft()` (ring-control registers only, no `PD` pulse, DAC untouched); `moveAF()` uses it on `need_init` so the lens stays at the position read from the chip; boot-time `Park()` and its retry removed, AF rail still enabled at boot. CI run `53280755615`, artifact `kg8-kernel-55`, sha256 `42bcce3659e9175cfbdc0a20aa7a59627866abeb9fba446556d7562c17b24d43`. |
+| 56 | `3b0ba0464` | no | Removed the duplicate `lens_actuator_main_af` platform device (the DT `mediatek,camera_af_lens` node already provides it), so `AF_probe()` runs once and `i2c_add_driver()` no longer fails with `-EBUSY`; README split into a short checklist plus this build history. CI run `53283585869`, artifact `kg8-kernel-56`, sha256 `f00e15bee0d320294c07ded6faeef9a193b7d0a9b140ece098995830a727498e`. |
 
 
 ### Build 36: fuelgauge daemon ABI translation (battery percentage not fully fixed)

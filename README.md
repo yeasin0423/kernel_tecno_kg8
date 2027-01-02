@@ -143,10 +143,10 @@ Per-build notes, device logs, root causes and the build checkpoint table are in
 (display, touch, bootloops, kernel patches) are in
 [`kg8/README.md`](kg8/README.md).
 
-Latest build: **55** (`37302c8e7`) — VCM soft-init (first-open click fixed)
-and duplicate `lens_actuator_main_af` probe removed.  CI run `53280755615`,
-artifact `kg8-kernel-55`, sha256
-`42bcce3659e9175cfbdc0a20aa7a59627866abeb9fba446556d7562c17b24d43`.
+Latest build: **56** (`3b0ba0464`) — duplicate `lens_actuator_main_af` probe
+removed (VCM soft-init from build 55).  CI run `53283585869`, artifact
+`kg8-kernel-56`, sha256
+`f00e15bee0d320294c07ded6faeef9a193b7d0a9b140ece098995830a727498e`.
 
 ## Credits / license
 
