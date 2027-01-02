@@ -128,12 +128,11 @@ otherwise.
 
 ### Deferred / open
 
-- [ ] AC / fast charging — RT9471 driver + BC1.2 detection work (5 V DCP
+- [x] AC / fast charging — RT9471 driver + BC1.2 detection work (5 V DCP
       charging verified); the 33 W Flash Charge path is TECNO's PCA-RFC TA
-      (PE5 + HL7138 divider). Build 59 reaches PE5 direct charging at 9.8 V /
-      ~3.9 A battery (~17 W) before stopping on a missing RT9471 VSYS ADC.
-      Build 60 adds a VSYS fallback (HL7138 VOUT / battery voltage) and
-      faster PE5 entry; pending device test.
+      (PE5 + HL7138 divider). Build 60 holds PE5 direct charging in CC/CV:
+      peak ~9.3 V / 2.05 A at the TA, ~4.1 A / 4.48 V into the battery
+      (~18 W at 73 % SOC), tapering to ~13 W at 76 % SOC.
 - [ ] Wired headset detection / FM radio — not verified yet
 - [ ] Transsion extras: remaining `TRAN_*` drivers, `F2FS_TRAN_GC`, `tran_gc`
 - [ ] Vendor `.ko` modules: align vermagic/CRCs or build in-tree equivalents
@@ -145,11 +144,6 @@ Per-build notes, device logs, root causes and the build checkpoint table are in
 [`kg8/BUILD_HISTORY.md`](kg8/BUILD_HISTORY.md).  Driver-level bring-up notes
 (display, touch, bootloops, kernel patches) are in
 [`kg8/README.md`](kg8/README.md).
-
-Latest build: **56** (`3b0ba0464`) — duplicate `lens_actuator_main_af` probe
-removed (VCM soft-init from build 55).  CI run `53283585869`, artifact
-`kg8-kernel-56`, sha256
-`f00e15bee0d320294c07ded6faeef9a193b7d0a9b140ece098995830a727498e`.
 
 ## Credits / license
 

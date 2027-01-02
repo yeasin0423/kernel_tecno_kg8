@@ -39,7 +39,7 @@ and bring-up notes for the individual drivers are in
 | 57 | `79b85cf85` | no | Added the HL7138 divider-charger driver (`hl7138.c/h`, from the X663 MT6768 port, adapted to the 4.14 in-tree headers), the missing `charger_class` DPDM/I2C-trans/ADC ops and wrappers, and the `CHARGER_HL7138` Kconfig/Makefile entries. CI run `53293756736`, artifact `kg8-kernel-57`, sha256 `8e5b0de689f72bd27445ba3fcb2697a05068f9ebf85389588b9d80f1414ba270`. |
 | 58 | `d6f2f646b` | no | Added the 33 W Flash Charge stack: `rfc_ta` (I2C TA at 0x1b, CRC8 command protocol), `pca_rfc_ta` (prop_chgalgo TA `pca_ta_rfc` for PE5), `tran_usb_switch` (RFC adapter detect via HL7138 DP/DM, exposes `usb_switch` psy), and `mtk_charger_wakeup()`. CI run `53294644818`, artifact `kg8-kernel-58`, sha256 `8110a3c3fbb0ab2eefe5710d969bfbc92cbf8641d4d3d4e4a64598972b150abc`. |
 | 59 | `c7969b6db` | no | Build 59 fixes from build 58 logs: added `hl7138` `.enable` op (so `pca_mtk_chg` can enable the divider charger), added `rt9471` `.enable_hz` op (PE5 needs swchg HZ), and moved `tran_usb_switch` RFC detection from the atomic power_supply notifier into a workqueue (fixes RCU warning from I2C in atomic context). CI run `53297816407`, artifact `kg8-kernel-59`, sha256 `a1e4a20b7672e16c5e15377a0c6daeb2ba66411ad4822310673fa887f0f5cc0c`. |
-| 60 | `4acff96bc` | no | Build 60 fixes from build 59 logs: added an RT9471 VSYS ADC fallback in `pca_mtk_chg` (uses HL7138 VOUT / battery voltage, since RT9471 has no ADC) so PE5 CC/CV no longer aborts on `get vsys fail(-524)`, and made `pca_rfc_ta` wait up to 250 ms for `usb_switch` RFC detection so PE5 starts immediately instead of after a 15 s PE20 attempt. CI run `53300749052`, artifact `kg8-kernel-60`, sha256 `bb1275fc3c0805c9466baa45ceb3e17943a1028841ef4d2eaf17542dbfc9f4e1`. |
+| 60 | `4acff96bc` | yes | **PE5 33 W direct charging holds (verified on device)**: PE5 enters within ~1 s of plug and stays in `CC_CV` for the whole log — peak 9.28 V / 2.05 A at the TA, 4.48 V / 4.11 A into the battery (~18 W at 73 % SOC), tapering to ~9.1 V / 1.4 A and ~13 W at 76 % SOC. Build 60 fixes from build 59 logs: added an RT9471 VSYS ADC fallback in `pca_mtk_chg` (uses HL7138 VOUT / battery voltage, since RT9471 has no ADC) so PE5 CC/CV no longer aborts on `get vsys fail(-524)`, and made `pca_rfc_ta` wait up to 250 ms for `usb_switch` RFC detection so PE5 starts immediately instead of after a 15 s PE20 attempt. CI run `53300749052`, artifact `kg8-kernel-60`, sha256 `bb1275fc3c0805c9466baa45ceb3e17943a1028841ef4d2eaf17542dbfc9f4e1`. |
 
 
 ### Build 36: fuelgauge daemon ABI translation (battery percentage not fully fixed)
@@ -784,7 +784,7 @@ direct-charge path finally working:
   the usb_switch workqueue finished RFC detection, so PE20/PE+ ran and
   failed first.
 
-### Build 60: VSYS fallback for RT9471 and faster PE5 entry (pending device test)
+### Build 60: VSYS fallback for RT9471 and faster PE5 entry (device-verified)
 
 Build 60 (commit `4acff96bc`, CI run `53300749052`, artifact
 `kg8-kernel-60`, sha256
@@ -802,3 +802,24 @@ fixes both issues:
 
 Expected: PE5 enters within ~1 s of plug and stays in CC/CV regulating VBAT
 near 4.47 V, with battery current well above 1.3 A until taper.
+
+### Build 60 device test: PE5 direct charging holds in CC/CV
+
+Build 60 logs (`kg8_charge_logs_20270102_191824.zip`, kernel
+`4.14.186-g911263112f80-dirty`, Jan 2 13:07 UTC) confirm the fix:
+
+- PE5 entered right after plug (no 15 s PE20 detour) and stayed in
+  `state = CC_CV` for the entire 178 s capture — no `get vsys fail`, no
+  `__dv2_stop`, no re-run.
+- Peak power at 73 % SOC: `vbus 9.28 V / ibus 2.05 A` at the TA, HL7138
+  `vbat 4.48 V / ibat 4.11 A` -> ~18.4 W into the battery.
+- Then the TA tapered as designed (CV region): `vta,ita` 9.66 V / 1.42 A set,
+  9.56 V / 1.38 A measured, battery ~4.46 V / 2.9 A (~13 W) at 76 % SOC,
+  thermal throttling stays `-1`.
+- `battery/uevent` current 2.3-2.9 A, `capacity` 73 -> 75 in 170 s
+  (~0.7 %/min), `temp` 29-31 C — the gauge tracks the real charge rate.
+
+The stock TECNO charger is 5 V/3 A (15 W) or 10 V/3.3 A (33 W) over USB-A,
+so the full 33 W only applies at low SOC; 18 W at 73 % SOC is the expected
+CV taper, not a limit.  A low-SOC (<=30 %) capture is still needed to see the
+full 10 V / 3.3 A peak.
